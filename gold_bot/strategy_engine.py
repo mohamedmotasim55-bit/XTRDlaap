@@ -717,6 +717,14 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
             base_sig.reason = "macro guard blocked counter-trend entries"
             return base_sig
 
+    # ---- Trend alignment: only fade a stretched market when the higher
+    # timeframe is not driving hard in the opposite direction.
+    if (config.MICRO_TREND_ALIGN and None not in (c.m15_close, c.m15_ema50)
+            and c.m15_adx is not None and c.m15_adx >= config.MICRO_TREND_ALIGN_ADX):
+        aligned_dir = "BUY" if c.m15_close > c.m15_ema50 else "SELL"
+        aligned_cands = [x for x in cands if x["direction"] == aligned_dir]
+        cands = aligned_cands or cands
+
     council = TradingCouncil()
     decision = council.decide(cands)
     if decision["winner"] is not None:
