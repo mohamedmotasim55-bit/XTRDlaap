@@ -244,3 +244,20 @@ LOG_ROTATE_MAX_BYTES: int = 5 * 1024 * 1024
 # ---------------------------------------------------------------------------
 LOOP_INTERVAL_SEC: float = 1.0
 LOG_LEVEL: str = os.getenv("GOLD_BOT_LOG_LEVEL", "INFO").upper()
+
+# ---- Step 27: kinematic sub-second HFT scalping -------------------------
+KIN_TICKS: int = 8                    # quote changes in an ignition window
+KIN_MAX_SPAN_MS: int = 450            # arrival shock (lambda >= 4*lambda0)
+KIN_MIN_DISPLACEMENT_PTS: float = 12.0
+KIN_MIN_EFFICIENCY: float = 0.85      # >= 7 of 8 ticks in impulse direction
+KIN_MAX_SPREAD_PTS: float = 28.0
+KIN_SL_POINTS: float = 45.0
+KIN_SL_SLIPPAGE_POINTS: float = 10.0
+KIN_LOCK_TRIGGER_POINTS: float = 30.0
+KIN_LOCK_OFFSET_POINTS: float = 6.0
+KIN_TRAIL_BEHIND_POINTS: float = 10.0
+KIN_DECEL_PROFIT_POINTS: float = 32.0
+KIN_DECEL_VEL_RATIO: float = 0.25
+KIN_DECEL_COUNTER_TICKS: int = 2
+KIN_MAX_HOLD_SECONDS: int = 45
+KIN_MAX_TICKS: int = 25_000_000
