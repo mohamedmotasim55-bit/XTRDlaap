@@ -28,6 +28,7 @@ import config
 BUFFER_SIZE = 512
 FAST_TICKS = 6
 SLOW_TICKS = 24
+BURST_TICKS = 40  # ~4 seconds at the 99 ms JustMarkets median tick interval
 
 MIN_FAST_MOVE_POINTS = 20.0
 MIN_ACCELERATION_RATIO = 1.20
@@ -177,7 +178,8 @@ def build_bar_tick_features(m1, ticks, point: float = 0.01):
 
     audit = dict(total_ticks=int(len(ticks)) if ticks is not None else 0, synthetic=False,
                  median_interval_ms=None, spread_p25=None, spread_p50=None,
-                 spread_p75=None, spread_pts_p50=None, bars_with_burst=0)
+                 spread_p75=None, spread_pts_p50=None, bars_with_burst=0,
+                 quote_changes=None)
 
     if ticks is None or len(ticks) == 0:
         return [None] * len(m1), audit
@@ -190,24 +192,39 @@ def build_bar_tick_features(m1, ticks, point: float = 0.01):
     if len(bid) < 64:
         return [None] * len(m1), audit
 
+    # JustMarkets streams heartbeat quotes with unchanged bid/ask; keep only
+    # genuine quote changes so the 4-second burst window measures real flow.
+    change = np.ones(len(bid), dtype=bool)
+    change[1:] = (bid[1:] != bid[:-1]) | (ask[1:] != ask[:-1])
+    bid, ask, msc = bid[change], ask[change], msc[change]
+    if len(bid) < 64:
+        return [None] * len(m1), audit
+
     spread = ask - bid
     audit["median_interval_ms"] = float(np.median(np.diff(msc))) if len(msc) > 1 else None
     audit["spread_p25"] = float(np.percentile(spread, 25))
     audit["spread_p50"] = float(np.percentile(spread, 50))
     audit["spread_p75"] = float(np.percentile(spread, 75))
     audit["spread_pts_p50"] = round(audit["spread_p50"] / point, 1)
+    audit["quote_changes"] = int(len(bid))
 
     mid = (bid + ask) / 2.0
     s = pd.Series(mid)
     diff = s.diff()
-    fast_move = (s - s.shift(FAST_TICKS)) / point
-    # v1.29 measures path efficiency over the same burst window, plus a
-    # hard 4-second ceiling between the first and last tick of the burst.
-    burst_path = diff.abs().rolling(FAST_TICKS).sum()
-    path_eff = ((s - s.shift(FAST_TICKS)).abs() / burst_path).fillna(0.0)
-    span_ms = pd.Series(msc).diff(FAST_TICKS)
+    absdiff = diff.abs()
+    msc_s = pd.Series(msc)
 
-    qualify = (fast_move.abs() >= 18.0) & (path_eff >= 0.30) & (span_ms <= 4000)
+    def burst(window: int):
+        move = (s - s.shift(window)) / point
+        path = absdiff.rolling(window).sum()
+        eff = ((s - s.shift(window)).abs() / path).fillna(0.0)
+        span = msc_s.diff(window)
+        return (move.abs() >= 18.0) & (eff >= 0.30) & (span <= 4000), move
+
+    q6, move6 = burst(FAST_TICKS)
+    q40, move40 = burst(BURST_TICKS)
+    qualify = q6 | q40
+    fast_move = move6.where(q6, move40)
     if not qualify.any():
         return [None] * len(m1), audit
 

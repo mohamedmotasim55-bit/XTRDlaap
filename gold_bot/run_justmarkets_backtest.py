@@ -53,6 +53,7 @@ def main() -> int:
             print(f" spread bid/ask p25/50/75 : "
                   f"{_audit['spread_p25']:.3f} / {_audit['spread_p50']:.3f} / {_audit['spread_p75']:.3f} USD")
             print(f" median spread (points)   : {_audit['spread_pts_p50']}")
+            print(f" genuine quote changes    : {_audit['quote_changes']}")
             print(f" M1 bars with real burst  : {_audit['bars_with_burst']}")
             print(f" synthetic ticks          : {_audit['synthetic']}")
             print("=================================================")
