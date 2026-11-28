@@ -412,9 +412,12 @@ class BacktestRunner:
                 continue
 
             sl_points = abs(row["close"] - sig.sl) / self.point
+            is_tick = sig.strategy == "RealTick_VelocityStacker"
+            ratio_cap = config.REALTICK_SPREAD_SL_RATIO if is_tick else config.SPREAD_SL_RATIO
+            atr_mult = config.REALTICK_ATR_SPREAD_MULT if is_tick else config.ATR_SPREAD_MULT
             if (self.spread_points > config.MAX_SPREAD_POINTS
-                    or self.spread_points > config.SPREAD_SL_RATIO * sl_points
-                    or sig.atr_points < config.ATR_SPREAD_MULT * self.spread_points):
+                    or self.spread_points > ratio_cap * sl_points
+                    or sig.atr_points < atr_mult * self.spread_points):
                 audit["spread"] += 1
                 continue
 

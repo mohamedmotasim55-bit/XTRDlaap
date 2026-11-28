@@ -110,6 +110,8 @@ MIN_TP_POINTS: float = 130.0
 MAX_TP_POINTS: float = 210.0
 SPREAD_SL_RATIO: float = 0.45    # block if spread > 45% of the SL distance
 ATR_SPREAD_MULT: float = 3.8     # require ATR >= 3.8x spread (>=99 pts at 26)
+REALTICK_SPREAD_SL_RATIO: float = 0.60   # 52-pt scalp stop with a 26-pt spread
+REALTICK_ATR_SPREAD_MULT: float = 2.0    # tick scalps live on tighter ATR
 
 # ---------------------------------------------------------------------------
 # Strategy enablement (surgical reversal/liquidity pivot)
