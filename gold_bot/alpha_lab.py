@@ -145,6 +145,19 @@ def run_tournament(m1, m5, spread=26.0, point=0.01, ticks=None):
         wr = 100 * d["wins"] / n if n else 0.0
         print(f"  {name:<32}{n:>5} trades  WR {wr:>5.1f}%  Net ${d['net']:>7.2f}")
 
+    solo = [t for t in (full.get("trades") or []) if int(t.get("consensus", 0) or 0) <= 1]
+    cons = [t for t in (full.get("trades") or []) if int(t.get("consensus", 0) or 0) >= 2]
+    def _agg(label, ts):
+        if not ts:
+            print(f" {label:<26}   0 trades")
+            return
+        net = sum(t["profit_usd"] for t in ts)
+        wr = 100.0 * sum(1 for t in ts if t["profit_usd"] > 0) / len(ts)
+        print(f" {label:<26}{len(ts):>4} trades  WR {wr:>5.1f}%  Net ${net:>7.2f}")
+    print("\n########## COUNCIL SOLO vs CONSENSUS ##########")
+    _agg("Solo (1 engine)", solo)
+    _agg("Consensus (2-3 engines)", cons)
+
     print("\n########## TARGET TIER BREAKDOWN ##########")
     for label, r in (("Month 1", p1), ("Month 2", p2)):
         for tier in ("T1", "T2", "T3"):

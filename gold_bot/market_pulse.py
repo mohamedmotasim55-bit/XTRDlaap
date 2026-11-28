@@ -128,6 +128,11 @@ class PulseContext:
                          if None not in (self.open_, self.close, self.low) else 0.0)
         self.wick_high = ((self.high - max(self.open_, self.close))
                           if None not in (self.open_, self.close, self.high) else 0.0)
+        try:
+            _t = df["time"].iloc[-1]
+            self.hour_fraction = _t.hour + _t.minute / 60.0 + _t.second / 3600.0
+        except Exception:  # noqa: BLE001 - time column optional in tests
+            self.hour_fraction = 0.0
         self.point = (self.atr / self.atr_points) if (self.atr and self.atr_points) else 0.01
 
         self.m5_up = None not in (self.m5_close, self.m5_ema21) and self.m5_close > self.m5_ema21

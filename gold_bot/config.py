@@ -46,7 +46,7 @@ MAGIC_NUMBER: int = 202699
 # Risk / safety
 # ---------------------------------------------------------------------------
 LOT_SIZE: float = 0.01               # fixed lot for the $10 micro-account
-MAX_SPREAD_POINTS: float = 38.0      # JustMarkets base ~26 pts; 38 tolerates normal vol
+MAX_SPREAD_POINTS: float = 34.0      # JustMarkets base ~26 pts; 38 tolerates normal vol
 MAX_OPEN_TRADES: int = 1             # strict single-position cap to protect $10
 DAILY_LOSS_LIMIT_USD: float = 1.50
 EARLY_SHIELD_EQUITY_USD: float = 15.0   # below this equity the early account shield applies
@@ -128,10 +128,16 @@ NEW_MODELS = (
 )
 ALL_STRATEGIES = LEGACY_STRATEGIES + NEW_MODELS
 PULSE_MODELS = (
+    "Kalman_TickFlow_Oscillator", "MicroSwing_ExhaustionFade", "Micro_Sweep_FVG_Retest",
+)
+ENABLED_STRATEGIES = PULSE_MODELS
+# Every pulse engine the code base can run (legacy ones stay available for
+# targeted research runs even though production only enables the council trio).
+ALL_PULSE_ENGINES = PULSE_MODELS + (
     "Pulse_ExhaustionDivergence", "Pulse_ClimaxAbsorption", "Exhaustion_FOMOFade",
     "Session_SwingSweep_Limit", "RealTick_VelocityStacker",
 )
-ENABLED_STRATEGIES = PULSE_MODELS
+KALMAN_MIN_STD_USD: float = 0.20
 PULSE_MIN_ATR_POINTS: float = 95.0
 SCALP_MIN_ATR_POINTS: float = 95.0  # legacy alias
 PULSE_SESSION_START: float = 8.0
@@ -261,3 +267,53 @@ KIN_DECEL_VEL_RATIO: float = 0.25
 KIN_DECEL_COUNTER_TICKS: int = 2
 KIN_MAX_HOLD_SECONDS: int = 45
 KIN_MAX_TICKS: int = 25_000_000
+
+# ---- Trading council ---------------------------------------------------
+COUNCIL_MIN_VETO_CONFIDENCE: float = 0.70
+COUNCIL_TP_BOOST: float = 0.30
+COUNCIL_FREE_ROLL_SLOTS: int = 1
+
+# ---- Micro-engine #1: Kalman tick-flow oscillator ----------------------
+KALMAN_Q: float = 1e-4
+KALMAN_R: float = 1e-2
+KALMAN_STD_SCALE: float = 4.0
+KALMAN_WARMUP: int = 30
+KALMAN_TFI_WINDOW: int = 12
+KALMAN_TFI_FLIP: float = 0.10
+KALMAN_ENTRY_Z: float = 1.45
+KALMAN_MIN_ATR_POINTS: float = 80.0
+KALMAN_MAX_M15_ADX: float = 30.0
+KALMAN_SL_POINTS: float = 58.0
+KALMAN_TP_MIN: float = 85.0
+KALMAN_TP_MAX: float = 175.0
+KALMAN_BE_TRIGGER: float = 34.0
+KALMAN_BE_LOCK: float = 10.0
+
+# ---- Micro-engine #2: swing exhaustion fade ----------------------------
+MICRO_SWING_MAX_M15_ADX: float = 25.0
+MICRO_SWING_MIN_ATR: float = 85.0
+MICRO_SWING_STRETCH_ATR: float = 1.6
+MICRO_SWING_SL_POINTS: float = 60.0
+MICRO_SWING_TP_MIN: float = 85.0
+MICRO_SWING_TP_MAX: float = 180.0
+MICRO_SWING_BE_TRIGGER: float = 35.0
+MICRO_SWING_BE_LOCK: float = 10.0
+
+# ---- Micro-engine #3: sweep + FVG retest -------------------------------
+MICRO_SWEEP_MIN_M15_ADX: float = 18.0
+MICRO_SWEEP_MAX_M15_ADX: float = 36.0
+MICRO_SWEEP_BLOCK_START: float = 8.0
+MICRO_SWEEP_BLOCK_END: float = 9.5
+MICRO_SWEEP_SL_POINTS: float = 60.0
+MICRO_SWEEP_TP_MIN: float = 95.0
+MICRO_SWEEP_TP_MAX: float = 210.0
+MICRO_SWEEP_BE_TRIGGER: float = 35.0
+MICRO_SWEEP_BE_LOCK: float = 10.0
+MICRO_SWEEP_LIMIT_TTL_BARS: int = 2
+MICRO_MAX_HOLD_MINUTES: int = 30
+
+# ---- Execution upgrades ------------------------------------------------
+MACRO_GUARD_M15_ADX: float = 28.0
+MOMENTUM_STALL_PROFIT_POINTS: float = 45.0
+MOMENTUM_STALL_VOL_RATIO: float = 0.75
+FREE_ROLL_RISK_FREE_POINTS: float = 10.0

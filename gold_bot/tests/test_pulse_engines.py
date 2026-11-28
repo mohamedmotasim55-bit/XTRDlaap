@@ -60,8 +60,11 @@ class TestAdaptiveTrailing(unittest.TestCase):
 
 
 class TestRegistry(unittest.TestCase):
-    def test_five_engine_registry(self):
-        self.assertEqual(len(config.PULSE_MODELS), 5)
+    def test_council_three_engine_registry(self):
+        self.assertEqual(len(config.PULSE_MODELS), 3)
+        for name in ("Kalman_TickFlow_Oscillator", "MicroSwing_ExhaustionFade",
+                     "Micro_Sweep_FVG_Retest"):
+            self.assertIn(name, config.PULSE_MODELS)
         for retired in ("Pulse_LiquiditySweep_Snap", "InstantMomentum_SqueezeBreak",
                         "InstantMomentum_TickAcceleration", "GoldImpulse_PullbackSniper",
                         "MicroKeltner_SnapLimit", "Intraday_Level_RejectionPulse",
@@ -69,10 +72,9 @@ class TestRegistry(unittest.TestCase):
                         "M5_Absorption_M1Trigger", "H1_Trend_Pullback_Limit",
                         "M5_OrderBlock_Rebound"):
             self.assertNotIn(retired, config.PULSE_MODELS)
-        for name in ("Pulse_ExhaustionDivergence", "Pulse_ClimaxAbsorption",
-                     "Exhaustion_FOMOFade", "Session_SwingSweep_Limit",
-                     "RealTick_VelocityStacker"):
-            self.assertIn(name, config.PULSE_MODELS)
+        for legacy in ("Pulse_ClimaxAbsorption", "Exhaustion_FOMOFade",
+                       "RealTick_VelocityStacker"):
+            self.assertNotIn(legacy, config.PULSE_MODELS)
         self.assertEqual(config.MAX_BASE_TRADES, 2)
         self.assertEqual(config.MAX_TOTAL_TRADES_WITH_PYRAMID, 4)
         self.assertEqual(config.MAX_EXECUTIVE_SLOTS, 5)
@@ -82,13 +84,16 @@ class TestPulseEngines(unittest.TestCase):
     def test_climax_absorption_fires(self):
         df = build_climax_frame()
         old = config.ENABLED_STRATEGIES
-        config.ENABLED_STRATEGIES = config.PULSE_MODELS
+        old_guard = config.MACRO_GUARD_M15_ADX
+        config.ENABLED_STRATEGIES = ("Pulse_ClimaxAbsorption",)
+        config.MACRO_GUARD_M15_ADX = 100.0
         try:
             sig = strategy_engine.generate_signal(df, config.SESSION_MODE_MOMENTUM, df, df_m15=df)
         finally:
             config.ENABLED_STRATEGIES = old
+            config.MACRO_GUARD_M15_ADX = old_guard
         self.assertIsNotNone(sig)
-        self.assertIn(sig.strategy, config.PULSE_MODELS)
+        self.assertEqual(sig.strategy, "Pulse_ClimaxAbsorption")
         self.assertEqual(sig.signal, "BUY")
         self.assertEqual(sig.max_hold_minutes, 50)
         self.assertGreaterEqual(sig.tp_points, 200.0)

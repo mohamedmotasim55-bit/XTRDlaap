@@ -1,0 +1,104 @@
+"""
+kalman_engine.py
+================
+1D adaptive Kalman filter for high-frequency Gold market making.
+
+``kalman_mean`` is the zero-lag fair value estimate and ``kalman_std`` the
+dynamic innovation volatility, so ``z = (price - mean) / std`` measures how far
+the tape has stretched from equilibrium. ``TFI`` (tick-flow imbalance) measures
+whether the most recent micro-flow has already turned back toward the mean --
+the classic market-making reversion trigger.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+import config
+
+
+class Kalman1D:
+    """Scalar Kalman filter (random-walk state, unit measurement)."""
+
+    def __init__(self, q=1e-4, r=1e-2, initial=None):
+        self.q = float(q)
+        self.r = float(r)
+        self.mean = float(initial) if initial is not None else None
+        self.p = 1.0
+
+    def update(self, z):
+        if self.mean is None:
+            self.mean = float(z)
+            return self.mean
+        self.p += self.q
+        k = self.p / (self.p + self.r)
+        self.mean += k * (float(z) - self.mean)
+        self.p *= (1.0 - k)
+        return self.mean
+
+
+def kalman_series(prices, q=None, r=None, warmup=20):
+    """Return ``(mean, std, zscore)`` arrays aligned with ``prices``."""
+    q = config.KALMAN_Q if q is None else q
+    r = config.KALMAN_R if r is None else r
+    prices = np.asarray(prices, dtype="float64")
+    n = len(prices)
+    mean = np.empty(n)
+    std = np.full(n, np.nan)
+    zs = np.full(n, np.nan)
+    f = Kalman1D(q=q, r=r, initial=prices[0] if n else None)
+    resid = np.empty(n)
+    for k in range(n):
+        m = f.update(prices[k])
+        mean[k] = m
+        resid[k] = prices[k] - m
+    # Dynamic volatility: rolling dispersion of the tape itself, floored so a
+    # dead-flat window cannot manufacture an infinite z-score.
+    roll = pd.Series(prices).rolling(max(warmup, 5), min_periods=5).std().to_numpy()
+    std[:] = np.maximum(np.nan_to_num(roll, nan=config.KALMAN_MIN_STD_USD),
+                        config.KALMAN_MIN_STD_USD)
+    zs = resid / std
+    return mean, std, zs
+
+
+def tick_flow_imbalance(opens, closes, window=None):
+    """Net directional tick pressure over the last ``window`` bars, in [-1, 1]."""
+    window = int(window or config.KALMAN_TFI_WINDOW)
+    opens = np.asarray(opens, dtype="float64")[-window:]
+    closes = np.asarray(closes, dtype="float64")[-window:]
+    n = len(closes)
+    if n == 0:
+        return 0.0
+    up = int(np.sum(closes > opens))
+    down = int(np.sum(closes < opens))
+    return (up - down) / float(n)
+
+
+def evaluate(df, ctx):
+    """Kalman + TFI ignition check on the last closed M1 bar."""
+    if df is None or len(df) < max(config.KALMAN_WARMUP, config.KALMAN_TFI_WINDOW + 2):
+        return None
+    if ctx.atr_points is None or ctx.atr_points < config.KALMAN_MIN_ATR_POINTS:
+        return None
+    if ctx.m15_adx is not None and ctx.m15_adx >= config.KALMAN_MAX_M15_ADX:
+        return None
+
+    closes = df["close"].to_numpy(dtype="float64")
+    mean, std, zs = kalman_series(closes)
+    z = float(zs[-1])
+    if not np.isfinite(z) or abs(z) < config.KALMAN_ENTRY_Z:
+        return None
+
+    tfi = tick_flow_imbalance(df["open"].to_numpy(), closes)
+    # Reversion trigger: price stretched high needs selling pressure (TFI < 0)
+    if z > 0 and tfi >= -config.KALMAN_TFI_FLIP:
+        return None
+    if z < 0 and tfi <= config.KALMAN_TFI_FLIP:
+        return None
+
+    direction = "SELL" if z > 0 else "BUY"
+    overshoot = float(mean[-1] - closes[-1])
+    return dict(direction=direction, zscore=round(z, 2), tfi=round(tfi, 2),
+                kalman_mean=float(mean[-1]), kalman_std=float(std[-1]),
+                reversion_points=abs(overshoot))

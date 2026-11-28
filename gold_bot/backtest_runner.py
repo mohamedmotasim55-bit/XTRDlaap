@@ -217,6 +217,7 @@ class BacktestRunner:
                                entry_price=round(p["entry"], 3), sl=round(p["sl"], 3),
                                tp=round(p["tp"], 3), close_price=round(price, 3),
                                profit_usd=round(pnl, 2), profit_points=round(net, 1),
+                               consensus=int(p.get("consensus", 0)),
                                confidence=p.get("conf", 0.0), close_reason=reason,
                                tier=tier))
             tt = audit.setdefault("tiers", {}).setdefault(
@@ -234,6 +235,13 @@ class BacktestRunner:
             n_open = len(positions)
             max_slots = int(exec_state.get("max_slots", config.MAX_BASE_TRADES))
             can = n_open < min(config.MAX_BASE_TRADES, max_slots)
+            free_roll = False
+            if not can and n_open < config.MAX_BASE_TRADES + config.COUNCIL_FREE_ROLL_SLOTS:
+                locked = any(
+                    (p["dir"] == "BUY" and p["sl"] >= p["entry"] + config.FREE_ROLL_RISK_FREE_POINTS * self.point)
+                    or (p["dir"] == "SELL" and 0 < p["sl"] <= p["entry"] - config.FREE_ROLL_RISK_FREE_POINTS * self.point)
+                    for p in positions)
+                can = free_roll = locked
             if not can and n_open >= config.MAX_BASE_TRADES and config.ENABLE_ZERO_RISK_PYRAMID \
                     and n_open < min(max_slots, config.MAX_EXECUTIVE_SLOTS):
                 newest = positions[-1]
@@ -306,6 +314,8 @@ class BacktestRunner:
                                 cand = row["close"] - config.TRAILING_ATR_MULT * atr
                                 if cand > p["sl"]:
                                     p["sl"] = cand
+                    if self._stall_cashout(p, prof, row, "BUY"):
+                        close_pos(p, row["close"], "MOMENTUM_STALL"); positions.remove(p); continue
                     if self._scalp_expired(p, ts):
                         close_pos(p, row["close"], "TIME"); positions.remove(p); continue
                 else:
@@ -328,6 +338,8 @@ class BacktestRunner:
                                 cand = row["close"] + config.TRAILING_ATR_MULT * atr
                                 if cand < p["sl"]:
                                     p["sl"] = cand
+                    if self._stall_cashout(p, prof, row, "SELL"):
+                        close_pos(p, row["close"], "MOMENTUM_STALL"); positions.remove(p); continue
                     if self._scalp_expired(p, ts):
                         close_pos(p, row["close"], "TIME"); positions.remove(p); continue
 
@@ -429,7 +441,9 @@ class BacktestRunner:
                 pending = dict(sig=sig, dir=sig.signal, limit=sig.limit_price,
                                sl=sig.sl, tp=sig.tp, strategy=sig.strategy,
                                conf=conf, placed_i=i,
-                               ttl=(config.SWINGSWEEP_LIMIT_TTL_BARS
+                               ttl=(config.MICRO_SWEEP_LIMIT_TTL_BARS
+                                    if sig.strategy == "Micro_Sweep_FVG_Retest"
+                                    else config.SWINGSWEEP_LIMIT_TTL_BARS
                                     if sig.strategy == "Session_SwingSweep_Limit" else 1),
                                meta=self._meta(sig))
                 audit["limit_placed"] += 1
@@ -474,10 +488,30 @@ class BacktestRunner:
     @staticmethod
     def _meta(sig):
         return dict(tier=sig.tier or "NA", score=sig.score, atr_points=sig.atr_points,
+                    consensus=getattr(sig, "council_consensus", 0),
+                    boosted=getattr(sig, "council_boosted", False),
                     be_trigger=sig.be_trigger or config.BREAKEVEN_TRIGGER_POINTS,
                     be_lock=sig.be_lock or config.BREAKEVEN_LOCK_POINTS,
                     trail_start=sig.trail_start or config.TRAILING_START_POINTS,
                     max_hold_minutes=sig.max_hold_minutes or 0)
+
+    @staticmethod
+    def _stall_cashout(pos, profit_points, row, direction):
+        """Bank an extended winner when the tape stalls or reverses hard."""
+        if profit_points < config.MOMENTUM_STALL_PROFIT_POINTS:
+            return False
+        vol = float(row.get("tick_volume", 0.0) or 0.0)
+        vol_ma = float(row.get("vol_ma_10", 0.0) or 0.0)
+        if vol_ma > 0 and vol < config.MOMENTUM_STALL_VOL_RATIO * vol_ma:
+            return True
+        body = abs(float(row["close"]) - float(row["open"]))
+        rng = max(float(row["high"]) - float(row["low"]), 0.0)
+        strong = rng > 0 and body >= 0.6 * rng
+        if strong and direction == "BUY" and row["close"] < row["open"]:
+            return True
+        if strong and direction == "SELL" and row["close"] > row["open"]:
+            return True
+        return False
 
     @staticmethod
     def _scalp_expired(pos, ts):

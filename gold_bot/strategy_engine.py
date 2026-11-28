@@ -29,6 +29,8 @@ import dynamic_target_engine
 import market_pulse
 import tick_engine
 from market_pulse import PulseContext
+import kalman_engine
+from trading_council import TradingCouncil
 
 import config
 import regime_detector
@@ -55,6 +57,8 @@ class Signal:
     max_hold_minutes: int = 0
     tier: str = ""
     score: float = 0.0
+    council_consensus: int = 0
+    council_boosted: bool = False
 
     def __bool__(self) -> bool:
         return self.signal in ("BUY", "SELL")
@@ -144,7 +148,7 @@ def generate_signal(df: pd.DataFrame, mode: str, df_m5: Optional[pd.DataFrame] =
         sig.reason = f"mode '{mode}' not tradeable"
         return sig
 
-    if set(config.ENABLED_STRATEGIES) & set(config.PULSE_MODELS):
+    if set(config.ENABLED_STRATEGIES) & set(config.ALL_PULSE_ENGINES):
         return _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir,
                                    set(config.ENABLED_STRATEGIES), sig)
 
@@ -623,18 +627,78 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
             ENGINE_DIAG["tick_fired"] += 1
             cands.append(_cand(c, "RealTick_VelocityStacker", tick_dir, 0.79))
 
+    # ---- 9. Kalman tick-flow oscillator (engine #1) --------------------
+    if "Kalman_TickFlow_Oscillator" in enabled:
+        k = kalman_engine.evaluate(df, c)
+        if k:
+            cands.append(_cand(c, "Kalman_TickFlow_Oscillator", k["direction"],
+                               0.78, "LIMIT", 10.0))
+
+    # ---- 10. Micro swing exhaustion fade (engine #2) -------------------
+    if ("MicroSwing_ExhaustionFade" in enabled and c.rsi is not None
+            and c.ema13 is not None
+            and (c.m15_adx is None or c.m15_adx < config.MICRO_SWING_MAX_M15_ADX)
+            and c.atr_points >= config.MICRO_SWING_MIN_ATR
+            and c.pulse >= 1.45):
+        stretch = config.MICRO_SWING_STRETCH_ATR * (c.atr or 0.0)
+        if (c.high - c.ema13 >= stretch and c.rsi > 74
+                and c.wick_high >= 0.42 * rng and c.close < c.open_):
+            cands.append(_cand(c, "MicroSwing_ExhaustionFade", "SELL", 0.76, "LIMIT", 10.0))
+        if (c.ema13 - c.low >= stretch and c.rsi < 26
+                and c.wick_low >= 0.42 * rng and c.close > c.open_):
+            cands.append(_cand(c, "MicroSwing_ExhaustionFade", "BUY", 0.76, "LIMIT", 10.0))
+
+    # ---- 11. Sweep + FVG retest (engine #3) ----------------------------
+    hf_hour = c.hour_fraction
+    if ("Micro_Sweep_FVG_Retest" in enabled and c.m15_adx is not None
+            and config.MICRO_SWEEP_MIN_M15_ADX <= c.m15_adx <= config.MICRO_SWEEP_MAX_M15_ADX
+            and c.pulse >= 1.40
+            and not (config.MICRO_SWEEP_BLOCK_START <= hf_hour < config.MICRO_SWEEP_BLOCK_END)):
+        fvg_bull = _last(df, "fvg_bull")
+        fvg_bear = _last(df, "fvg_bear")
+        if (c.swing_lo is not None and c.low < c.swing_lo and fvg_bull
+                and c.m5_up and c.close > c.open_):
+            cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "BUY", 0.74, "LIMIT", 12.0))
+        if (c.swing_hi is not None and c.high > c.swing_hi and fvg_bear
+                and c.m5_dn and c.close < c.open_):
+            cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "SELL", 0.74, "LIMIT", 12.0))
+
     if not cands:
         base_sig.reason = "no pulse-engine match"
         return base_sig
 
-    winner = max(cands, key=lambda x: (x["confidence"], x["strategy"]))
+    # ---- M15 macro-trend guard -----------------------------------------
+    if c.m15_adx is not None and c.m15_adx > config.MACRO_GUARD_M15_ADX \
+            and None not in (c.m15_close, c.m15_ema50):
+        if c.m15_close < c.m15_ema50:
+            cands = [x for x in cands if x["direction"] != "BUY"]
+        else:
+            cands = [x for x in cands if x["direction"] != "SELL"]
+        if not cands:
+            base_sig.reason = "macro guard blocked counter-trend entries"
+            return base_sig
+
+    council = TradingCouncil()
+    decision = council.decide(cands)
+    if decision["vetoed"] or decision["winner"] is None:
+        base_sig.reason = f"council: {decision['reason']}"
+        return base_sig
+    winner = decision["winner"]
     agree = [x for x in cands if x["direction"] == winner["direction"]]
     aligned = c.aligned_buy if winner["direction"] == "BUY" else c.aligned_sell
     momentum = False
-    targets = dynamic_target_engine.select_targets(
-        c.pulse, c.atr_points, m5_adx=c.m5_adx or 0.0, atr_ratio=c.atr_ratio,
-        m5_aligned=aligned, consensus=len(agree), momentum=momentum,
-        tight=(winner["strategy"] == "RealTick_VelocityStacker"))
+    boost = council.tp_boost if decision["boosted"] else 0.0
+    if winner["strategy"] in dynamic_target_engine.MICRO_SPECS:
+        targets = dynamic_target_engine.micro_targets(
+            winner["strategy"], c.pulse, c.atr_points,
+            boost=boost, consensus=decision["consensus"])
+    else:
+        targets = dynamic_target_engine.select_targets(
+            c.pulse, c.atr_points, m5_adx=c.m5_adx or 0.0, atr_ratio=c.atr_ratio,
+            m5_aligned=aligned, consensus=len(agree), momentum=momentum,
+            tight=(winner["strategy"] == "RealTick_VelocityStacker"))
+        if decision["boosted"]:
+            targets["tp_points"] = council.apply_boost(targets["tp_points"])
 
     point = c.point or 0.01
     sl_pts, tp_pts = targets["sl_points"], targets["tp_points"]
@@ -649,10 +713,12 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         atr_points=round(c.atr_points, 1),
         confidence_score=round(min(1.0, winner["confidence"] + 0.08 * (len(agree) - 1)), 3),
         regime=regime.regime if regime else "",
-        reason=f"{winner['strategy']} pulse={c.pulse:.2f} ({len(agree)} agree)",
+        reason=(f"{winner['strategy']} pulse={c.pulse:.2f} "
+                f"({decision['consensus']} agree{' boosted' if decision['boosted'] else ''})"),
         entry_type=winner["entry_type"], limit_price=winner["limit_price"],
         tp_points=tp_pts, sl_points=sl_pts, be_trigger=targets["be_trigger"],
         be_lock=targets["be_lock"], trail_start=targets["trail_start"],
         max_hold_minutes=targets["max_hold_minutes"], tier=targets["tier"],
-        score=targets["score"],
+        score=targets["score"], council_consensus=decision["consensus"],
+        council_boosted=bool(decision["boosted"]),
     )
