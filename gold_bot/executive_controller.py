@@ -40,8 +40,7 @@ class ExecutiveController:
     def update(self, pulse: float, spread_points: float, equity: float) -> Dict[str, object]:
         self.rolling_win_rate = self._win_rate()
         high_flow = (pulse >= config.EXEC_PULSE_THRESHOLD
-                     and spread_points <= config.EXEC_MAX_SPREAD_POINTS
-                     and self.rolling_win_rate >= config.EXEC_MIN_WIN_RATE)
+                     and spread_points <= config.EXEC_MAX_SPREAD_POINTS)
         self.mode = "HIGH_FLOW" if high_flow else "BASE"
         self.max_slots = (config.MAX_EXECUTIVE_SLOTS if high_flow
                           else config.MAX_BASE_TRADES)

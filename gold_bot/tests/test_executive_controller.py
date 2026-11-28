@@ -14,10 +14,8 @@ class TestExecutiveController(unittest.TestCase):
         self.assertEqual(st["mode"], "BASE")
         self.assertEqual(st["max_slots"], config.MAX_BASE_TRADES)
 
-    def test_high_flow_unlocks_five_slots(self):
+    def test_high_flow_unlocks_five_slots_without_history(self):
         c = ec.ExecutiveController()
-        for _ in range(12):
-            c.record_trade(1.0)
         st = c.update(pulse=1.80, spread_points=26.0, equity=10.0)
         self.assertEqual(st["mode"], "HIGH_FLOW")
         self.assertEqual(st["max_slots"], config.MAX_EXECUTIVE_SLOTS)
@@ -26,8 +24,6 @@ class TestExecutiveController(unittest.TestCase):
 
     def test_wide_spread_blocks_high_flow(self):
         c = ec.ExecutiveController()
-        for _ in range(12):
-            c.record_trade(1.0)
         st = c.update(pulse=1.80, spread_points=40.0, equity=30.0)
         self.assertEqual(st["mode"], "BASE")
         self.assertFalse(st["shield"])
@@ -55,6 +51,22 @@ class TestRealTickFeatures(unittest.TestCase):
         self.assertLessEqual(audit["median_interval_ms"], 300)
         self.assertEqual(len(dirs), len(bars))
         self.assertIn("bars_with_burst", audit)
+
+    def test_timezone_offset_and_burst_direction(self):
+        import numpy as np
+        t0 = 1_700_000_000_000
+        msc = t0 + np.arange(6000) * 100
+        mid = 2000 + np.cumsum(np.random.default_rng(2).normal(0, 0.004, 6000))
+        mid[3000:3040] = mid[3000] + np.arange(40) * 0.008
+        ticks = pd.DataFrame(dict(time_msc=msc, bid=mid - 0.13, ask=mid + 0.13))
+        start = pd.Timestamp(t0, unit="ms", tz="UTC").tz_localize(None) + pd.Timedelta(hours=3)
+        bars = pd.DataFrame([dict(time=start + pd.Timedelta(minutes=i), open=2000,
+                                  high=2001, low=1999, close=2000) for i in range(12)])
+        dirs, audit = te.build_bar_tick_features(bars, ticks, point=0.01)
+        self.assertAlmostEqual(audit["offset_minutes"], 180.0, delta=15)
+        self.assertGreaterEqual(audit["bar_coverage_pct"], 50.0)
+        self.assertGreaterEqual(audit["bars_with_burst"], 1)
+        self.assertTrue(any(d in ("BUY", "SELL") for d in dirs))
 
     def test_no_ticks_means_no_signal(self):
         bars = self._bars()

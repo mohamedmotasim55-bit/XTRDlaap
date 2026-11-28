@@ -29,6 +29,8 @@ BUFFER_SIZE = 512
 FAST_TICKS = 6
 SLOW_TICKS = 24
 BURST_TICKS = 40  # ~4 seconds at the 99 ms JustMarkets median tick interval
+TICK_BURST_MS = 4000      # true millisecond burst ceiling (v1.29 4.0 s)
+TICK_MIN_MOVE_POINTS = 18.0
 
 MIN_FAST_MOVE_POINTS = 20.0
 MIN_ACCELERATION_RATIO = 1.20
@@ -167,19 +169,30 @@ def evaluate(tf: TickFlow, direction: str, row, ema5: Optional[float],
     return True, "ok"
 
 
-def build_bar_tick_features(m1, ticks, point: float = 0.01):
-    """Map authentic ticks onto M1 bars.
+def estimate_offset_ms(bar_ms, tick_ms) -> int:
+    """Broker server-time offset (bar labels vs UTC epoch), rounded to 15 min."""
+    if len(bar_ms) == 0 or len(tick_ms) == 0:
+        return 0
+    raw = int(bar_ms[-1] - tick_ms[-1])
+    rounded = int(round(raw / 900_000.0)) * 900_000
+    if abs(rounded) > 14 * 3600 * 1000:
+        return 0
+    return rounded
 
-    Returns ``(dirs, audit)`` where ``dirs[i]`` is "BUY"/"SELL"/None for bar i,
-    derived only from real broker ticks (no synthetic interpolation).
+
+def build_bar_tick_features(m1, ticks, point: float = 0.01, offset_ms=None):
+    """Map authentic ticks onto M1 bars with a true 4000ms rolling window.
+
+    Returns ``(dirs, audit)``. ``dirs[i]`` is "BUY"/"SELL"/None for bar i.
     """
     import numpy as np
     import pandas as pd
 
-    audit = dict(total_ticks=int(len(ticks)) if ticks is not None else 0, synthetic=False,
-                 median_interval_ms=None, spread_p25=None, spread_p50=None,
-                 spread_p75=None, spread_pts_p50=None, bars_with_burst=0,
-                 quote_changes=None)
+    audit = dict(total_ticks=int(len(ticks)) if ticks is not None else 0,
+                 synthetic=False, median_interval_ms=None, spread_p25=None,
+                 spread_p50=None, spread_p75=None, spread_pts_p50=None,
+                 bars_with_burst=0, quote_changes=0, offset_minutes=None,
+                 bar_coverage_pct=0.0)
 
     if ticks is None or len(ticks) == 0:
         return [None] * len(m1), audit
@@ -192,52 +205,58 @@ def build_bar_tick_features(m1, ticks, point: float = 0.01):
     if len(bid) < 64:
         return [None] * len(m1), audit
 
-    # JustMarkets streams heartbeat quotes with unchanged bid/ask; keep only
-    # genuine quote changes so the 4-second burst window measures real flow.
-    change = np.ones(len(bid), dtype=bool)
-    change[1:] = (bid[1:] != bid[:-1]) | (ask[1:] != ask[:-1])
-    bid, ask, msc = bid[change], ask[change], msc[change]
-    if len(bid) < 64:
-        return [None] * len(m1), audit
-
     spread = ask - bid
     audit["median_interval_ms"] = float(np.median(np.diff(msc))) if len(msc) > 1 else None
     audit["spread_p25"] = float(np.percentile(spread, 25))
     audit["spread_p50"] = float(np.percentile(spread, 50))
     audit["spread_p75"] = float(np.percentile(spread, 75))
     audit["spread_pts_p50"] = round(audit["spread_p50"] / point, 1)
+
+    # Drop heartbeat quotes (unchanged bid/ask) so the window sees real flow.
+    change = np.ones(len(bid), dtype=bool)
+    change[1:] = (bid[1:] != bid[:-1]) | (ask[1:] != ask[:-1])
+    bid, ask, msc = bid[change], ask[change], msc[change]
     audit["quote_changes"] = int(len(bid))
+    if len(bid) < 64:
+        return [None] * len(m1), audit
 
     mid = (bid + ask) / 2.0
-    s = pd.Series(mid)
-    diff = s.diff()
-    absdiff = diff.abs()
-    msc_s = pd.Series(msc)
+    bars_ms = np.asarray(pd.to_datetime(m1["time"]).values,
+                         dtype="datetime64[ms]").astype("int64")
+    if offset_ms is None:
+        offset_ms = estimate_offset_ms(bars_ms, msc)
+    audit["offset_minutes"] = round(offset_ms / 60000.0, 1)
+    bars_ms_utc = bars_ms - offset_ms
 
-    def burst(window: int):
-        move = (s - s.shift(window)) / point
-        path = absdiff.rolling(window).sum()
-        eff = ((s - s.shift(window)).abs() / path).fillna(0.0)
-        span = msc_s.diff(window)
-        return (move.abs() >= 18.0) & (eff >= 0.30) & (span <= 4000), move
-
-    q6, move6 = burst(FAST_TICKS)
-    q40, move40 = burst(BURST_TICKS)
-    qualify = q6 | q40
-    fast_move = move6.where(q6, move40)
+    # True time-based window: earliest tick within the last 4000 ms.
+    i0 = np.searchsorted(msc, msc - TICK_BURST_MS, side="left")
+    counts = np.arange(len(msc)) - i0
+    move_pts = (mid - mid[i0]) / point
+    absd = np.abs(np.diff(mid, prepend=mid[0]))
+    cum_abs = np.cumsum(absd)
+    cum_pos = np.cumsum(np.maximum(np.diff(mid, prepend=mid[0]), 0.0))
+    path = cum_abs - cum_abs[i0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        eff = np.where(path > 0, np.abs(move_pts) * point / path, 0.0)
+        up = cum_pos - cum_pos[i0]
+        dir_ratio = np.where(path > 0,
+                             np.where(move_pts > 0, up, path - up) / path, 0.0)
+    qualify = ((np.abs(move_pts) >= TICK_MIN_MOVE_POINTS) & (eff >= 0.25)
+               & (dir_ratio >= 0.60) & (counts >= 2))
     if not qualify.any():
         return [None] * len(m1), audit
 
-    times = pd.to_datetime(m1["time"]).astype("int64") // 10 ** 6  # ms
-    idx = np.searchsorted(times.to_numpy(), msc, side="right") - 1
-    sel = qualify.to_numpy() & (idx >= 0) & (idx < len(m1))
+    idx = np.searchsorted(bars_ms_utc, msc, side="right") - 1
+    sel = qualify & (idx >= 0) & (idx < len(m1))
     dirs = [None] * len(m1)
+    mapped = np.unique(idx[(idx >= 0) & (idx < len(m1))])
+    audit["bar_coverage_pct"] = round(100.0 * len(mapped) / max(len(m1), 1), 1)
     if sel.any():
-        bars = idx[sel]
-        signs = np.where(fast_move.to_numpy()[sel] > 0, 1, -1)
-        frame = pd.DataFrame(dict(bar=bars, sign=signs))
-        last = frame.groupby("bar")["sign"].last()
-        for bar, sign in last.items():
+        frame = pd.DataFrame(dict(bar=idx[sel],
+                                  sign=np.where(move_pts[sel] > 0, 1, -1),
+                                  strength=np.abs(move_pts[sel])))
+        strongest = frame.loc[frame.groupby("bar")["strength"].idxmax()]
+        for bar, sign in zip(strongest["bar"], strongest["sign"]):
             dirs[int(bar)] = "BUY" if sign > 0 else "SELL"
-        audit["bars_with_burst"] = int(len(last))
+        audit["bars_with_burst"] = int(len(strongest))
     return dirs, audit

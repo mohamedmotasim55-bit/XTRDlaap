@@ -5,8 +5,8 @@ Smart anti-Martingale compounding lot sizer.
 
 Rules
 -----
-* Accelerated curve: $18->0.02, $28->0.03, $40->0.04, $55->0.05,
-  then +0.01 per $20 (capped at MAX_LOT_SIZE 0.50).
+* Micro tier (equity < $25): strictly 0.01 lot.
+* Growth tier (equity >= $25): +0.01 lot per $20 of equity.
 * Drawdown throttle: if equity < peak*(1-8%) halve the lot until equity
   recovers to within 3% of peak (hysteresis).
 * Margin guard: step the lot down until free margin after the order keeps
@@ -65,15 +65,11 @@ class DynamicLotSizer:
     # ---------------------------------------------------------------- sizing
     @staticmethod
     def base_lot(equity: float) -> float:
-        lot = 0.01
-        for threshold, size in config.LOT_SCHEDULE:
-            if equity >= threshold:
-                lot = size
-        if equity >= config.LOT_SCHEDULE[-1][0]:
-            extra = int((equity - config.LOT_SCHEDULE[-1][0])
+        if equity < config.COMPOUND_START_EQUITY_USD:
+            return 0.01
+        steps = 1 + int((equity - config.COMPOUND_START_EQUITY_USD)
                         // config.COMPOUND_EQUITY_STEP_USD)
-            lot = config.LOT_SCHEDULE[-1][1] + 0.01 * extra
-        return lot
+        return 0.01 + 0.01 * steps
 
     def _update_throttle(self, equity: float, peak_equity: float) -> None:
         if peak_equity and peak_equity > 0:

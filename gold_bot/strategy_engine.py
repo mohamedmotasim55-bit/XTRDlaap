@@ -595,7 +595,8 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         cands = [x for x in cands if x["direction"] != "BUY"]
 
     if ("Session_SwingSweep_Limit" in enabled and c.pulse >= 1.45
-            and c.m15_adx is not None and c.m15_adx < 25
+            and c.m15_adx is not None and c.m15_adx < 20
+            and (c.m5_adx is None or c.m5_adx < 22)
             and c.swing_hi is not None and c.swing_lo is not None):
         if (c.wick_low >= 0.45 * rng and c.low < c.swing_lo and c.close > c.open_):
             cands.append(_cand(c, "Session_SwingSweep_Limit", "BUY", 0.72, "LIMIT", 10.0))
