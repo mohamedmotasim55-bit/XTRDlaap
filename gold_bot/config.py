@@ -271,6 +271,7 @@ KIN_MAX_TICKS: int = 25_000_000
 # ---- Trading council ---------------------------------------------------
 COUNCIL_MIN_VETO_CONFIDENCE: float = 0.70
 COUNCIL_TP_BOOST: float = 0.30
+COUNCIL_SUPPORT_WINDOW_MINUTES: float = 3.0
 COUNCIL_FREE_ROLL_SLOTS: int = 1
 
 # ---- Micro-engine #1: Kalman tick-flow oscillator ----------------------
@@ -279,9 +280,9 @@ KALMAN_R: float = 1e-2
 KALMAN_STD_SCALE: float = 4.0
 KALMAN_WARMUP: int = 30
 KALMAN_TFI_WINDOW: int = 12
-KALMAN_TFI_FLIP: float = 0.15
+KALMAN_TFI_FLIP: float = 0.20
 KALMAN_ENTRY_Z: float = 1.45
-KALMAN_MIN_STRETCH_POINTS: float = 40.0
+KALMAN_MIN_STRETCH_POINTS: float = 55.0
 KALMAN_MIN_ATR_POINTS: float = 80.0
 KALMAN_MAX_M15_ADX: float = 30.0
 KALMAN_SL_POINTS: float = 58.0
@@ -312,11 +313,11 @@ MICRO_SWEEP_BE_TRIGGER: float = 35.0
 MICRO_SWEEP_BE_LOCK: float = 10.0
 MICRO_SWEEP_LIMIT_TTL_BARS: int = 2
 MICRO_MAX_HOLD_MINUTES: int = 30
-MICRO_MIN_RR: float = 1.90          # net win / net loss floor after spread
+MICRO_MIN_RR: float = 2.30          # net win / net loss floor after spread
 MICRO_SPREAD_POINTS: float = 26.0
 
 # ---- Execution upgrades ------------------------------------------------
 MACRO_GUARD_M15_ADX: float = 28.0
-MOMENTUM_STALL_PROFIT_POINTS: float = 45.0
-MOMENTUM_STALL_VOL_RATIO: float = 0.75
+MOMENTUM_STALL_PROFIT_POINTS: float = 40.0
+MOMENTUM_STALL_VOL_RATIO: float = 0.90
 FREE_ROLL_RISK_FREE_POINTS: float = 10.0

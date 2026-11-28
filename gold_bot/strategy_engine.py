@@ -546,6 +546,8 @@ ENGINE_DIAG = {"tick_bars": 0, "tick_rej_ema": 0, "tick_rej_wick": 0,
 
 ENGINE_HITS = {}
 
+RECENT_ENGINE_SIGNALS = {}
+
 MICRO_DIAG = {k: 0 for k in ("swing_eval", "swing_rej_adx", "swing_rej_atr",
                              "swing_rej_pulse", "swing_rej_setup", "swing_fired",
                              "sweep_eval", "sweep_rej_adx", "sweep_rej_pulse",
@@ -637,7 +639,7 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         k = kalman_engine.evaluate(df, c)
         if k:
             cands.append(_cand(c, "Kalman_TickFlow_Oscillator", k["direction"],
-                               0.78, "LIMIT", 10.0))
+                               0.78, "LIMIT", 12.0))
 
     # ---- 10. Micro swing exhaustion fade (engine #2) -------------------
     MICRO_DIAG["swing_eval"] += 1
@@ -717,6 +719,26 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
 
     council = TradingCouncil()
     decision = council.decide(cands)
+    if decision["winner"] is not None:
+        # Engines that fired a same-direction setup within the support window
+        # count as council agreement even if the exact bar differs slightly.
+        bar_time = getattr(c, "bar_time", None)
+        support = 1
+        for other, (t_other, d_other) in RECENT_ENGINE_SIGNALS.items():
+            if other == decision["winner"]["strategy"] or d_other != decision["winner"]["direction"]:
+                continue
+            if bar_time is None or t_other is None:
+                continue
+            try:
+                if abs((bar_time - t_other).total_seconds()) / 60.0 <= config.COUNCIL_SUPPORT_WINDOW_MINUTES:
+                    support += 1
+            except TypeError:
+                continue
+        decision["consensus"] = max(decision["consensus"], support)
+        decision["boosted"] = decision["consensus"] >= 2
+        for cd in cands:
+            RECENT_ENGINE_SIGNALS[cd["strategy"]] = (
+                getattr(c, "bar_time", None), cd["direction"])
     if decision["vetoed"] or decision["winner"] is None:
         base_sig.reason = f"council: {decision['reason']}"
         return base_sig
