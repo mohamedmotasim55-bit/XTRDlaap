@@ -34,6 +34,18 @@ def select_targets(pulse_intensity, atr_points, m5_adx=0.0, atr_ratio=1.0,
     if consensus >= 3:
         tp += 15.0
 
+    if tight:
+        # v1.29 fast-scalp geometry: ~2.0R on a 52-point stop, cash out in minutes.
+        tp = _clamp(tp, config.REALTICK_TP_MIN_POINTS, config.REALTICK_TP_MAX_POINTS)
+        tier = "SCALP"
+        return dict(tier=tier, score=round(_clamp(mix, 0.0, 1.0), 4),
+                    consensus=int(consensus), tp_points=round(tp, 1),
+                    sl_points=round(sl, 1),
+                    be_trigger=config.REALTICK_BE_TRIGGER,
+                    be_lock=config.REALTICK_BE_LOCK,
+                    trail_start=config.REALTICK_BE_TRIGGER + 10.0,
+                    max_hold_minutes=config.REALTICK_MAX_HOLD_MINUTES)
+
     tp = _clamp(tp, 200.0, 420.0)
     tp = max(tp, 2.4 * sl)
     tp = min(tp, 5.5 * sl, 420.0)

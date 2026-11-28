@@ -537,6 +537,9 @@ def _institutional_models(cands, enabled, df, df_m5, df_m15, close, open_, high,
                                 config.SL_ATR_MULT, config.TP_ATR_MULT, 0.66))
 
 
+ENGINE_DIAG = {"tick_bars": 0, "tick_rej_ema": 0, "tick_rej_wick": 0,
+               "tick_rej_ext": 0, "tick_fired": 0}
+
 ENGINE_HITS = {}
 
 
@@ -603,12 +606,21 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         if (c.wick_high >= 0.45 * rng and c.high > c.swing_hi and c.close < c.open_):
             cands.append(_cand(c, "Session_SwingSweep_Limit", "SELL", 0.72, "LIMIT", 10.0))
 
-    if "RealTick_VelocityStacker" in enabled and tick_dir and c.rsi is not None:
+    if "RealTick_VelocityStacker" in enabled and tick_dir:
         m1_up = c.ema5 is not None and c.close > c.ema5
         aligned = (m1_up and c.m5_up) if tick_dir == "BUY" else (not m1_up and not c.m5_up)
-        if aligned and not tick_engine.candle_rejects(
-                tick_dir, c.open_, c.high, c.low, c.close) and not tick_engine.is_overextended(
-                tick_dir, c.close, c.ema5, c.atr or 0.0):
+        rej_wick = tick_engine.candle_rejects(
+            tick_dir, c.open_, c.high, c.low, c.close)
+        rej_ext = tick_engine.is_overextended(tick_dir, c.close, c.ema5, c.atr or 0.0)
+        ENGINE_DIAG["tick_bars"] += 1
+        if not aligned:
+            ENGINE_DIAG["tick_rej_ema"] += 1
+        elif rej_wick:
+            ENGINE_DIAG["tick_rej_wick"] += 1
+        elif rej_ext:
+            ENGINE_DIAG["tick_rej_ext"] += 1
+        else:
+            ENGINE_DIAG["tick_fired"] += 1
             cands.append(_cand(c, "RealTick_VelocityStacker", tick_dir, 0.79))
 
     if not cands:
