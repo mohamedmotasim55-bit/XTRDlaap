@@ -12,6 +12,7 @@ from __future__ import annotations
 import pandas as pd
 
 import config
+import strategy_engine
 from backtest_runner import BacktestRunner
 
 TOURNAMENT_OVERRIDES = dict(
