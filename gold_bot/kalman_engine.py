@@ -79,6 +79,24 @@ KALMAN_DIAG = {k: 0 for k in ("eval", "rej_atr", "rej_adx", "rej_z", "rej_stretc
                              "rej_tfi", "rej_trend", "fired")}
 
 
+def tfi_series(opens, closes, window=None):
+    """Rolling tick-flow imbalance series over the last ``window`` bars."""
+    window = int(window or config.KALMAN_TFI_WINDOW)
+    opens = np.asarray(opens, dtype="float64")
+    closes = np.asarray(closes, dtype="float64")
+    up = (closes > opens).astype("float64")
+    down = (closes < opens).astype("float64")
+    n = len(closes)
+    if n < window:
+        return np.zeros(n)
+    def trailing(x, w):
+        cum = np.concatenate(([0.0], np.cumsum(x)))
+        starts = np.maximum(0, np.arange(n) - w + 1)
+        return cum[1:] - cum[starts]
+
+    return (trailing(up, window) - trailing(down, window)) / float(window)
+
+
 def evaluate(df, ctx):
     """Kalman + TFI ignition check on the last closed M1 bar."""
     KALMAN_DIAG["eval"] += 1
@@ -98,12 +116,15 @@ def evaluate(df, ctx):
         KALMAN_DIAG["rej_z"] += 1
         return None
 
-    tfi = tick_flow_imbalance(df["open"].to_numpy(), closes)
-    # Reversion trigger: price stretched high needs selling pressure (TFI < 0)
-    if z > 0 and tfi >= -config.KALMAN_TFI_FLIP:
+    opens = df["open"].to_numpy()
+    tfi = tick_flow_imbalance(opens, closes)
+    fast = tfi_series(opens, closes, config.KALMAN_TFI_FAST)[-1]
+    # Reversion trigger: the last few bars must already flow back toward the
+    # mean -- selling pressure building while price is stretched high.
+    if z > 0 and not fast <= -config.KALMAN_TFI_FLIP:
         KALMAN_DIAG["rej_tfi"] += 1
         return None
-    if z < 0 and tfi <= config.KALMAN_TFI_FLIP:
+    if z < 0 and not fast >= config.KALMAN_TFI_FLIP:
         KALMAN_DIAG["rej_tfi"] += 1
         return None
 
@@ -128,5 +149,6 @@ def evaluate(df, ctx):
             return None
     KALMAN_DIAG["fired"] += 1
     return dict(direction=direction, zscore=round(z, 2), tfi=round(tfi, 2),
+                tfi_fast=round(float(fast), 2),
                 kalman_mean=float(mean[-1]), kalman_std=float(std[-1]),
                 reversion_points=abs(overshoot))

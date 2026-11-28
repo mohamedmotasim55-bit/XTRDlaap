@@ -33,6 +33,14 @@ class TestKalman(unittest.TestCase):
         mean, std, z = ke.kalman_series(prices)
         self.assertGreater(z[-1], config.KALMAN_ENTRY_Z)
 
+    def test_tfi_fast_window_flip(self):
+        opens = np.ones(20)
+        closes = np.ones(20)
+        closes[:16] = 2.0
+        closes[16:] = 0.5  # four down bars at the end -> fast flow flipped short
+        fast = ke.tfi_series(opens, closes, config.KALMAN_TFI_FAST)
+        self.assertLessEqual(fast[-1], -config.KALMAN_TFI_FLIP)
+
     def test_tfi_bounds(self):
         opens = np.array([1.0] * 10 + [2.0] * 2)
         closes = np.array([2.0] * 10 + [1.0] * 2)
@@ -45,14 +53,16 @@ class TestKalman(unittest.TestCase):
         closes = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 2.0, 40)]
         df = frame(closes)
         df.loc[df.index[-1], "open"] = df["close"].iloc[-1] - 0.2  # bullish micro bar
+        df.loc[df.index[-2], "open"] = df["close"].iloc[-2] - 0.2
         self.assertIsNone(ke.evaluate(df, Ctx()))
 
     def test_evaluate_fires_on_reversion_flip(self):
         closes = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 2.0, 30)]
         df = frame(closes)
         # last two bars close down while price is stretched high -> TFI flips negative
-        df.loc[df.index[-2], "open"] = closes[-2] + 0.25
-        df.loc[df.index[-1], "open"] = closes[-1] + 0.25
+        df.loc[df.index[-3], "open"] = closes[-3] + 0.60
+        df.loc[df.index[-2], "open"] = closes[-2] + 0.60
+        df.loc[df.index[-1], "open"] = closes[-1] + 0.60
         res = ke.evaluate(df, Ctx())
         self.assertIsNotNone(res)
         self.assertEqual(res["direction"], "SELL")
@@ -61,7 +71,8 @@ class TestKalman(unittest.TestCase):
     def test_atr_and_adx_gates(self):
         closes = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 2.0, 30)]
         df = frame(closes)
-        df.loc[df.index[-1], "open"] = closes[-1] + 0.25
+        df.loc[df.index[-1], "open"] = closes[-1] + 0.60
+        df.loc[df.index[-2], "open"] = closes[-2] + 0.60
         self.assertIsNone(ke.evaluate(df, Ctx(atr_points=50.0)))
         self.assertIsNone(ke.evaluate(df, Ctx(m15_adx=40.0)))
 
