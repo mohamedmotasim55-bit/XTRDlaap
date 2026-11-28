@@ -12,6 +12,7 @@ from __future__ import annotations
 import pandas as pd
 
 import config
+import kalman_engine
 import strategy_engine
 from backtest_runner import BacktestRunner
 
@@ -106,6 +107,8 @@ def run_tournament(m1, m5, spread=26.0, point=0.01, ticks=None):
     winners = [m for m, r1, r2 in sorted(rows, key=lambda x: -(x[1]["net_profit"] + x[2]["net_profit"]))
                if r1["net_profit"] > 0 and r2["net_profit"] > 0 and r1["total_trades"] >= 5]
     print(f"RealTick diagnostics: {strategy_engine.ENGINE_DIAG}")
+    print(f"Kalman diagnostics: {kalman_engine.KALMAN_DIAG}")
+    print(f"Micro-engine diagnostics: {strategy_engine.MICRO_DIAG}")
     print(f"\nDual-month winners (net > 0 in BOTH months, >= 5 M1 trades): {winners or 'NONE'}")
     if winners:
         ens = _run(m1b, m5b, tuple(winners), "ensemble_m2", dynamic=True)

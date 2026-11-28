@@ -546,6 +546,11 @@ ENGINE_DIAG = {"tick_bars": 0, "tick_rej_ema": 0, "tick_rej_wick": 0,
 
 ENGINE_HITS = {}
 
+MICRO_DIAG = {k: 0 for k in ("swing_eval", "swing_rej_adx", "swing_rej_atr",
+                             "swing_rej_pulse", "swing_rej_setup", "swing_fired",
+                             "sweep_eval", "sweep_rej_adx", "sweep_rej_pulse",
+                             "sweep_rej_session", "sweep_rej_setup", "sweep_fired")}
+
 
 def _cand(c, name, direction, confidence, entry_type="MARKET", offset=15.0):
     ENGINE_HITS[name] = ENGINE_HITS.get(name, 0) + 1
@@ -635,33 +640,65 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
                                0.78, "LIMIT", 10.0))
 
     # ---- 10. Micro swing exhaustion fade (engine #2) -------------------
+    MICRO_DIAG["swing_eval"] += 1
     if ("MicroSwing_ExhaustionFade" in enabled and c.rsi is not None
             and c.ema13 is not None
             and (c.m15_adx is None or c.m15_adx < config.MICRO_SWING_MAX_M15_ADX)
             and c.atr_points >= config.MICRO_SWING_MIN_ATR
             and c.pulse >= 1.45):
         stretch = config.MICRO_SWING_STRETCH_ATR * (c.atr or 0.0)
+        fired = False
         if (c.high - c.ema13 >= stretch and c.rsi > 74
                 and c.wick_high >= 0.42 * rng and c.close < c.open_):
             cands.append(_cand(c, "MicroSwing_ExhaustionFade", "SELL", 0.76, "LIMIT", 10.0))
+            fired = True
         if (c.ema13 - c.low >= stretch and c.rsi < 26
                 and c.wick_low >= 0.42 * rng and c.close > c.open_):
             cands.append(_cand(c, "MicroSwing_ExhaustionFade", "BUY", 0.76, "LIMIT", 10.0))
+            fired = True
+        if fired:
+            MICRO_DIAG["swing_fired"] += 1
+        else:
+            MICRO_DIAG["swing_rej_setup"] += 1
+    elif "MicroSwing_ExhaustionFade" in enabled:
+        if c.m15_adx is not None and c.m15_adx >= config.MICRO_SWING_MAX_M15_ADX:
+            MICRO_DIAG["swing_rej_adx"] += 1
+        elif c.atr_points < config.MICRO_SWING_MIN_ATR:
+            MICRO_DIAG["swing_rej_atr"] += 1
+        elif c.pulse < 1.45:
+            MICRO_DIAG["swing_rej_pulse"] += 1
 
     # ---- 11. Sweep + FVG retest (engine #3) ----------------------------
     hf_hour = c.hour_fraction
-    if ("Micro_Sweep_FVG_Retest" in enabled and c.m15_adx is not None
-            and config.MICRO_SWEEP_MIN_M15_ADX <= c.m15_adx <= config.MICRO_SWEEP_MAX_M15_ADX
-            and c.pulse >= 1.40
-            and not (config.MICRO_SWEEP_BLOCK_START <= hf_hour < config.MICRO_SWEEP_BLOCK_END)):
-        fvg_bull = _last(df, "fvg_bull")
-        fvg_bear = _last(df, "fvg_bear")
-        if (c.swing_lo is not None and c.low < c.swing_lo and fvg_bull
-                and c.m5_up and c.close > c.open_):
-            cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "BUY", 0.74, "LIMIT", 12.0))
-        if (c.swing_hi is not None and c.high > c.swing_hi and fvg_bear
-                and c.m5_dn and c.close < c.open_):
-            cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "SELL", 0.74, "LIMIT", 12.0))
+    MICRO_DIAG["sweep_eval"] += 1
+    if "Micro_Sweep_FVG_Retest" in enabled:
+        if c.m15_adx is None:
+            MICRO_DIAG["sweep_rej_adx"] += 1
+        elif not (config.MICRO_SWEEP_MIN_M15_ADX <= c.m15_adx <= config.MICRO_SWEEP_MAX_M15_ADX):
+            MICRO_DIAG["sweep_rej_adx"] += 1
+        elif c.pulse < 1.35:
+            MICRO_DIAG["sweep_rej_pulse"] += 1
+        elif config.MICRO_SWEEP_BLOCK_START <= hf_hour < config.MICRO_SWEEP_BLOCK_END:
+            MICRO_DIAG["sweep_rej_session"] += 1
+        else:
+            fvg_bull = _last(df, "fvg_bull")
+            fvg_bear = _last(df, "fvg_bear")
+            body = c.body
+            impulse = body >= 0.45 * rng
+            vwap_ok_buy = True if c.vwap_lo is None else c.close > c.vwap_lo
+            vwap_ok_sell = True if c.vwap_up is None else c.high >= c.vwap_up
+            fired = False
+            if (c.swing_lo is not None and c.low < c.swing_lo and impulse
+                    and (fvg_bull or vwap_ok_buy)
+                    and (c.m5_up or c.m5_adx is None) and c.close > c.open_):
+                cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "BUY", 0.74, "LIMIT", 12.0))
+                fired = True
+            if (c.swing_hi is not None and c.high > c.swing_hi and impulse
+                    and (fvg_bear or vwap_ok_sell)
+                    and (c.m5_dn or c.m5_adx is None) and c.close < c.open_):
+                cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "SELL", 0.74, "LIMIT", 12.0))
+                fired = True
+            MICRO_DIAG["sweep_fired" if fired else "sweep_rej_setup"] += 1
 
     if not cands:
         base_sig.reason = "no pulse-engine match"

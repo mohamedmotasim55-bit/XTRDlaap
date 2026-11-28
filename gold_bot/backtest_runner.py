@@ -544,7 +544,7 @@ class BacktestRunner:
                    net_profit=round(final_balance - self.initial_balance, 2),
                    max_drawdown_usd=round(max_dd, 2),
                    max_drawdown_pct=(100 * max_dd / self.initial_balance if self.initial_balance else 0.0),
-                   by_strategy=by, by_direction=byd, signal_audit=audit or {},
+                   by_strategy=by, by_direction=byd, signal_audit=audit or {}, trades=trades,
                    tiers=(audit or {}).get("tiers", {}))
         self._save(trades)
         if self.verbose:

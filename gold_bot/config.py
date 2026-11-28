@@ -279,8 +279,9 @@ KALMAN_R: float = 1e-2
 KALMAN_STD_SCALE: float = 4.0
 KALMAN_WARMUP: int = 30
 KALMAN_TFI_WINDOW: int = 12
-KALMAN_TFI_FLIP: float = 0.10
+KALMAN_TFI_FLIP: float = 0.15
 KALMAN_ENTRY_Z: float = 1.45
+KALMAN_MIN_STRETCH_POINTS: float = 40.0
 KALMAN_MIN_ATR_POINTS: float = 80.0
 KALMAN_MAX_M15_ADX: float = 30.0
 KALMAN_SL_POINTS: float = 58.0
@@ -300,8 +301,8 @@ MICRO_SWING_BE_TRIGGER: float = 35.0
 MICRO_SWING_BE_LOCK: float = 10.0
 
 # ---- Micro-engine #3: sweep + FVG retest -------------------------------
-MICRO_SWEEP_MIN_M15_ADX: float = 18.0
-MICRO_SWEEP_MAX_M15_ADX: float = 36.0
+MICRO_SWEEP_MIN_M15_ADX: float = 15.0
+MICRO_SWEEP_MAX_M15_ADX: float = 38.0
 MICRO_SWEEP_BLOCK_START: float = 8.0
 MICRO_SWEEP_BLOCK_END: float = 9.5
 MICRO_SWEEP_SL_POINTS: float = 60.0
@@ -311,6 +312,8 @@ MICRO_SWEEP_BE_TRIGGER: float = 35.0
 MICRO_SWEEP_BE_LOCK: float = 10.0
 MICRO_SWEEP_LIMIT_TTL_BARS: int = 2
 MICRO_MAX_HOLD_MINUTES: int = 30
+MICRO_MIN_RR: float = 1.90          # net win / net loss floor after spread
+MICRO_SPREAD_POINTS: float = 26.0
 
 # ---- Execution upgrades ------------------------------------------------
 MACRO_GUARD_M15_ADX: float = 28.0

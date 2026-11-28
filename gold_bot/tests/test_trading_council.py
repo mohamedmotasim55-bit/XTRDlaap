@@ -54,8 +54,11 @@ class TestCouncil(unittest.TestCase):
             for pulse in (1.0, 1.5, 2.0, 4.0):
                 t = dte.micro_targets(engine, pulse, 90.0)
                 self.assertEqual(t["sl_points"], sl)
-                self.assertGreaterEqual(t["tp_points"], tp_lo - 1e-9)
-                self.assertLessEqual(t["tp_points"], tp_hi + 1e-9)
+                floor = config.MICRO_MIN_RR * (sl + config.MICRO_SPREAD_POINTS) \
+                    + config.MICRO_SPREAD_POINTS
+                self.assertGreaterEqual(t["tp_points"], floor - 1e-6)
+                self.assertLessEqual(t["tp_points"],
+                                     max(tp_hi, floor) * (1 + config.COUNCIL_TP_BOOST) + 1e-6)
                 self.assertEqual(t["be_lock"], 10.0)
 
 

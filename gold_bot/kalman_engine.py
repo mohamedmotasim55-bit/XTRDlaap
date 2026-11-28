@@ -75,30 +75,58 @@ def tick_flow_imbalance(opens, closes, window=None):
     return (up - down) / float(n)
 
 
+KALMAN_DIAG = {k: 0 for k in ("eval", "rej_atr", "rej_adx", "rej_z", "rej_stretch",
+                             "rej_tfi", "rej_trend", "fired")}
+
+
 def evaluate(df, ctx):
     """Kalman + TFI ignition check on the last closed M1 bar."""
+    KALMAN_DIAG["eval"] += 1
     if df is None or len(df) < max(config.KALMAN_WARMUP, config.KALMAN_TFI_WINDOW + 2):
         return None
     if ctx.atr_points is None or ctx.atr_points < config.KALMAN_MIN_ATR_POINTS:
+        KALMAN_DIAG["rej_atr"] += 1
         return None
     if ctx.m15_adx is not None and ctx.m15_adx >= config.KALMAN_MAX_M15_ADX:
+        KALMAN_DIAG["rej_adx"] += 1
         return None
 
     closes = df["close"].to_numpy(dtype="float64")
     mean, std, zs = kalman_series(closes)
     z = float(zs[-1])
     if not np.isfinite(z) or abs(z) < config.KALMAN_ENTRY_Z:
+        KALMAN_DIAG["rej_z"] += 1
         return None
 
     tfi = tick_flow_imbalance(df["open"].to_numpy(), closes)
     # Reversion trigger: price stretched high needs selling pressure (TFI < 0)
     if z > 0 and tfi >= -config.KALMAN_TFI_FLIP:
+        KALMAN_DIAG["rej_tfi"] += 1
         return None
     if z < 0 and tfi <= config.KALMAN_TFI_FLIP:
+        KALMAN_DIAG["rej_tfi"] += 1
         return None
 
     direction = "SELL" if z > 0 else "BUY"
     overshoot = float(mean[-1] - closes[-1])
+    point = getattr(ctx, "point", 0.01) or 0.01
+    stretch_points = abs(overshoot) / point
+    if stretch_points < config.KALMAN_MIN_STRETCH_POINTS:
+        KALMAN_DIAG["rej_stretch"] += 1
+        return None
+    # Do not fade into an actively trending tape: buying a dip is only a
+    # reversion trade while the macro leg is not still accelerating lower.
+    m5_slope = getattr(ctx, "m5_slope", None)
+    m15_close = getattr(ctx, "m15_close", None)
+    m15_ema50 = getattr(ctx, "m15_ema50", None)
+    if m5_slope is not None and m15_close is not None and m15_ema50 is not None:
+        if direction == "BUY" and m5_slope < 0 and m15_close < m15_ema50:
+            KALMAN_DIAG["rej_trend"] += 1
+            return None
+        if direction == "SELL" and m5_slope > 0 and m15_close > m15_ema50:
+            KALMAN_DIAG["rej_trend"] += 1
+            return None
+    KALMAN_DIAG["fired"] += 1
     return dict(direction=direction, zscore=round(z, 2), tfi=round(tfi, 2),
                 kalman_mean=float(mean[-1]), kalman_std=float(std[-1]),
                 reversion_points=abs(overshoot))

@@ -33,9 +33,14 @@ def micro_targets(engine, pulse_intensity, atr_points, boost=0.0, consensus=1):
     pulse = _clamp(float(pulse_intensity or 0.0), 1.0, 4.0)
     mix = _clamp((pulse - 1.45) / 1.55, 0.0, 1.0)
     tp = tp_min + (tp_max - tp_min) * mix
+    # With a ~26 pt spread a 85-pt target clears only 59 pts while a stop costs
+    # 84 pts: force a positive net reward/risk before the trade is allowed.
+    spread = float(getattr(config, "MICRO_SPREAD_POINTS", 26.0))
+    floor = config.MICRO_MIN_RR * (sl + spread) + spread
+    tp = max(tp, floor)
     if consensus >= 2:
         tp *= (1.0 + boost)
-        tp = min(tp, tp_max * (1.0 + boost))
+        tp = min(max(tp, floor), tp_max * (1.0 + boost))
     return dict(tier="SCALP", score=round(mix, 4), consensus=int(consensus),
                 tp_points=round(tp, 1), sl_points=round(sl, 1),
                 be_trigger=float(getattr(config, be_key)),
