@@ -157,7 +157,7 @@ void CloseSlot(int i, double px)
 {
    double prof = 0;
    ENUM_ORDER_TYPE ot = (slots[i].dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
-   if(!ProfitCalc(ot, sym, slots[i].lots, slots[i].entry, px, prof)) prof = 0;
+   if(!ProfitCalc(ot, slots[i].lots, slots[i].entry, px, prof)) prof = 0;
    bool win = (prof > 0);
    if(slots[i].cls == 0)
    {
@@ -193,7 +193,7 @@ void Manage(MqlTick &q)
       double px = (slots[i].dir > 0 ? q.bid : q.ask);
       double prof = 0;
       ENUM_ORDER_TYPE ot = (slots[i].dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
-      ProfitCalc(ot, sym, slots[i].lots, slots[i].entry, px, prof);
+      ProfitCalc(ot, slots[i].lots, slots[i].entry, px, prof);
       if((slots[i].dir > 0 && (px <= slots[i].sl || px >= slots[i].tp)) ||
          (slots[i].dir < 0 && (px >= slots[i].sl || px <= slots[i].tp))) { CloseSlot(i, px); continue; }
       if(prof >= InpMinNetTargetUSD + CostUSD(slots[i].lots)) { CloseSlot(i, px); continue; }
@@ -211,7 +211,7 @@ void Manage(MqlTick &q)
       double px = (slots[2].dir > 0 ? q.bid : q.ask);
       double prof = 0;
       ENUM_ORDER_TYPE ot = (slots[2].dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
-      ProfitCalc(ot, sym, slots[2].lots, slots[2].entry, px, prof);
+      ProfitCalc(ot, slots[2].lots, slots[2].entry, px, prof);
       if((slots[2].dir > 0 && (px <= slots[2].sl || px >= slots[2].tp)) ||
          (slots[2].dir < 0 && (px >= slots[2].sl || px <= slots[2].tp)) ||
          (int)(TimeCurrent() - slots[2].opened) >= InpMaxHoldingSeconds ||
@@ -287,7 +287,7 @@ void OnTick()
       double entry = (dir > 0 ? q.ask : q.bid);
       double sl = NPrice(dir > 0 ? entry - InpStopPoints * point_size : entry + InpStopPoints * point_size);
       double p = 0, risk = 0;
-      if(ProfitCalc(dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym, lots, entry, sl, p)) risk = MathMax(0.0, -p);
+      if(ProfitCalc(dir > 0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, lots, entry, sl, p)) risk = MathMax(0.0, -p);
 
       if(now - last_entry_ms < InpSignalCooldownMs)      gate = "cooldown";
       else if(used >= InpMaxPositions)                   gate = "slots";
