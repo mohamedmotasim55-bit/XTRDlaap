@@ -16,7 +16,7 @@ gh workflow run backtest.yml \
   -f model=4 \
   -f execution_mode=15 \
   -f tag=<label> \
-  -f symbol=GBPJPY.m
+  -f symbol=XAUUSD.m
 ```
 
 3. Download the artifacts:
@@ -36,7 +36,7 @@ gh run download <run-id> -D out
 | Item | Value |
 |---|---|
 | Broker | JustMarkets, Standard account, no commission |
-| Symbol | GBPJPY.m (point 0.001, spread 21/32/425 pts min/avg/max) |
+| Symbol | XAUUSD.m (point 0.01, spread 26 pts constant, max 60)
 | Period / model | M1 / Model=4 — every tick based on real ticks |
 | Leverage | 1:3000 |
 | Execution | ExecutionMode=15 ms (stress mode) |
@@ -44,12 +44,11 @@ gh run download <run-id> -D out
 
 ## Data
 
-`dataprep.yml` downloads **5 months (150 days)** of real GBPJPY ticks and caches them, so every
-test reuses the same data: 40,932,902 ticks, 2026.07.01 → 2026.11.28, 100 % history quality
-(see `reports/lab_gbpjpy.md`). All XAUUSD caches, reports and EAs were deleted on 2026-11-29.
+`dataprep.yml` downloads **one full year (365 days)** of real XAUUSD ticks and caches them:
+86,513,654 ticks, 2025.11.29 → 2026.11.29, 100 % history quality (see `reports/lab_gold_year.md`).
 
 ```
-gh workflow run dataprep.yml -f symbol=GBPJPY.m -f window_days=150 -f download_ticks=true
+gh workflow run dataprep.yml -f symbol=XAUUSD.m -f window_days=365 -f download_ticks=true
 ```
 
 ## Rules
