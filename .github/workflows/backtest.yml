@@ -461,7 +461,7 @@ jobs:
               try { $p.CloseMainWindow() | Out-Null } catch { }
               for ($i = 0; $i -lt 20; $i++) {
                 Start-Sleep -Seconds 2
-                if (Test-Path $reportFile -or $p.HasExited) { break }
+                if ((Test-Path $reportFile) -or $p.HasExited) { break }
               }
             }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
