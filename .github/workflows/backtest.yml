@@ -16,7 +16,7 @@ on:
         description: "Iteration tag used to name artifacts"
         default: "manual"
       symbol:
-        description: "Override the auto-detected GBPJPY symbol (empty = auto-detect)"
+        description: "Override the auto-detected XAUUSD symbol (empty = auto-detect)"
         default: ""
       ea:
         description: "Expert file base name to test (no extension). Required."
@@ -206,9 +206,9 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-GBPJPY.m-150-v2
+          key: mt5data-XAUUSD.m-365-v3
           restore-keys: |
-            mt5data-GBPJPY.m-
+            mt5data-XAUUSD.m-
             mt5data-
 
       - name: Resolve MT5 paths
@@ -331,13 +331,13 @@ jobs:
 
           $chosen = $env:SYMBOL_OVERRIDE
           if (-not $chosen) {
-            $fx = $rows | Where-Object { $_.name -match 'GBPJPY' }
+            $fx = $rows | Where-Object { $_.name -match 'XAUUSD' }
             $fx | Select-Object -First 10 name, description, path, spread_pts | Format-Table -AutoSize | Out-String | Write-Host
             $pick = $fx | Sort-Object { $_.name.Length } | Select-Object -First 1
             if ($pick) { $chosen = $pick.name }
           }
           if (-not $chosen) {
-            Write-Error 'No GBPJPY symbol found in the terminal symbol tree.'
+            Write-Error 'No XAUUSD symbol found in the terminal symbol tree.'
             exit 1
           }
           Write-Host "Using symbol: $chosen"
