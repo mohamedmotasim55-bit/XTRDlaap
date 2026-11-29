@@ -39,7 +39,7 @@ datetime hSignalTime = 0;
 
 //--- wave / market state (mirrors v10)
 datetime curBar = 0;
-double   iHigh = 0.0, iLow = 0.0, prevBid = 0.0;
+double   barHigh = 0.0, barLow = 0.0, prevBid = 0.0;
 ulong    freezeUntil = 0;
 double   vwapPV = 0.0, vwapVol = 0.0;
 double   dayEq = 0.0;
@@ -119,7 +119,7 @@ void OnTick()
       if(gap >= InpTickGapFreezePts)
       {
          freezeUntil = (ulong)t.time + InpFreezeDurationSec;
-         iHigh = t.bid; iLow = t.bid; prevBid = t.bid;
+         barHigh = t.bid; barLow = t.bid; prevBid = t.bid;
          StepHypo(t, point, minStopDist);
          return;
       }
@@ -133,7 +133,7 @@ void OnTick()
       trackedDay = dt.day_of_year;
       dayEq = AccountInfoDouble(ACCOUNT_EQUITY);
       vwapPV = 0.0; vwapVol = 0.0;
-      iHigh = t.bid; iLow = t.bid;
+      barHigh = t.bid; barLow = t.bid;
    }
    double vol = (t.volume > 0) ? (double)t.volume : 1.0;
    double mid = (t.ask + t.bid) * 0.5;
@@ -146,12 +146,12 @@ void OnTick()
    StepHypo(t, point, minStopDist);
 
    if((ulong)t.time < freezeUntil) return;
-   if(!MarketSafe(dt, spread)) { iHigh = t.bid; iLow = t.bid; return; }
+   if(!MarketSafe(dt, spread)) { barHigh = t.bid; barLow = t.bid; return; }
 
    datetime bt = iTime(_Symbol, PERIOD_M1, 0);
-   if(bt != curBar) { curBar = bt; iHigh = t.bid; iLow = t.bid; }
-   if(iHigh == 0.0 || t.bid > iHigh) iHigh = t.bid;
-   if(iLow  == 0.0 || t.bid < iLow)  iLow  = t.bid;
+   if(bt != curBar) { curBar = bt; barHigh = t.bid; barLow = t.bid; }
+   if(barHigh == 0.0 || t.bid > barHigh) barHigh = t.bid;
+   if(barLow  == 0.0 || t.bid < barLow)  barLow  = t.bid;
 
    if(CopyBuffer(hEMA_Fast, 0, 0, 2, emaF) < 2) return;
    if(CopyBuffer(hEMA_Slow, 0, 0, 2, emaS) < 2) return;
@@ -160,8 +160,8 @@ void OnTick()
    bool bull = (emaF[0] > emaS[0] && t.bid > vwap);
    bool bear = (emaF[0] < emaS[0] && t.bid < vwap);
 
-   double drop = (iHigh - t.bid) / point;
-   double bnc  = (t.bid - iLow) / point;
+   double drop = (barHigh - t.bid) / point;
+   double bnc  = (t.bid - barLow) / point;
 
    int dir = 0;                 // +1 long candidate, -1 short candidate
    bool longSetup  = (drop >= InpRubberBandPts && bnc >= InpSnapBackPts);
@@ -210,7 +210,7 @@ void OnTick()
    aOpen = true; aDir = dir; aEntry = (dir > 0 ? t.ask : t.bid);
    aSL = (dir > 0) ? aEntry - InpStopLossPts * point : aEntry + InpStopLossPts * point;
    aPeakPts = 0.0;
-   iHigh = t.bid; iLow = t.bid;       // the EA resets the wave after entry
+   barHigh = t.bid; barLow = t.bid;       // the EA resets the wave after entry
    if(!hOpen) OpenHypo(t, point, dir, 0, "taken", "taken");
 }
 
