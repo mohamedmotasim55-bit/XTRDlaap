@@ -302,3 +302,26 @@ $100 account: the average win (+65 pts) is only 2.5× the spread, so the require
 (69.6 %) exceeds what a 5-second displacement can predict (61.6 %). Cost is not a detail here —
 it is 151 % of the account. Any variant must first cut trades/day by ~10× and raise the average
 win above ~6× spread before the geometry can work.
+
+## Independent confirmation — MT5 Strategy Tester (run `46257385781`)
+
+The owner's **unmodified** EA (root `Gold24x7_TrailingHarvester.mq5`, compiled 0 errors,
+0 warnings) on the same account settings:
+
+```
+JustMarkets-Demo | XAUUSD.m M1 | real ticks | 60,277 bars | 22,585,833 ticks
+Deposit 100.00 USD | Leverage 1:3000 | Execution delay 15 ms
+Total Net Profit      -97.91        Profit Factor        0.62
+Gross Profit          160.71        Gross Loss        -258.62
+Expected Payoff       -0.21         Sharpe              -5.00
+Max equity DD          99.97 (97.95 %)
+Total Trades 456 | Profit 282 (61.84 %) | Loss 174 (38.16 %)
+Long 235 (64.26 % won) | Short 221 (59.28 % won)
+Largest profit 2.84 | Largest loss -2.13 | Average profit trade 0.57
+```
+
+Two independent engines (MT5 tester and the Python tick replay) agree: 456 vs 581 trades,
+WR 61.8 % vs 61.6 %, PF 0.62 vs 0.70, ≈ −$98 vs −$100 on a $100 account.
+
+The failure is arithmetic, not luck: average win $0.57 against a $0.26 spread means the edge
+before costs is ~$0.31, while the 38 % of trades that hit the 150-point stop cost $1.50 each.
