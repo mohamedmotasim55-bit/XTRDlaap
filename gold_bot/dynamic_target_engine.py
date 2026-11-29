@@ -22,25 +22,31 @@ MICRO_SPECS = {
     "Micro_Sweep_FVG_Retest": ("MICRO_SWEEP_SL_POINTS", "MICRO_SWEEP_TP_MIN",
                                "MICRO_SWEEP_TP_MAX", "MICRO_SWEEP_BE_TRIGGER",
                                "MICRO_SWEEP_BE_LOCK"),
+    "Micro_Sweep_TrendContinuation": ("MICRO_SWEEP_SL_POINTS", "MICRO_SWEEP_TP_MIN",
+                                      "MICRO_SWEEP_TP_MAX", "MICRO_SWEEP_BE_TRIGGER",
+                                      "MICRO_SWEEP_BE_LOCK"),
 }
 
 
 def micro_targets(engine, pulse_intensity, atr_points, boost=0.0, consensus=1):
     """Fast micro-scalp geometry for the 3 council engines."""
     sl_key, tp_min_key, tp_max_key, be_key, lock_key = MICRO_SPECS[engine]
-    sl = float(getattr(config, sl_key))
+    sl = _clamp(float(getattr(config, sl_key)),
+                config.MICRO_SL_MIN_POINTS, config.MICRO_SL_MAX_POINTS)
     tp_min, tp_max = float(getattr(config, tp_min_key)), float(getattr(config, tp_max_key))
     pulse = _clamp(float(pulse_intensity or 0.0), 1.0, 4.0)
     mix = _clamp((pulse - 1.45) / 1.55, 0.0, 1.0)
     tp = tp_min + (tp_max - tp_min) * mix
-    # With a ~26 pt spread a 85-pt target clears only 59 pts while a stop costs
-    # 84 pts: force a positive net reward/risk before the trade is allowed.
+    # A 26-pt spread makes anything under ~175 pts negative-EV: enforce the
+    # hard point floor *and* a net reward/risk floor of MICRO_MIN_RR.
     spread = float(getattr(config, "MICRO_SPREAD_POINTS", 26.0))
-    floor = config.MICRO_MIN_RR * (sl + spread) + spread
+    floor = max(config.MICRO_TP_FLOOR_POINTS,
+                config.MICRO_MIN_RR * (sl + spread) + spread)
+    floor = min(floor, config.MICRO_TP_CEILING_POINTS)
     tp = max(tp, floor)
     if consensus >= 2:
-        tp *= (1.0 + boost)
-        tp = min(max(tp, floor), tp_max * (1.0 + boost))
+        tp = max(tp * (1.0 + boost), floor)
+    tp = min(tp, config.MICRO_TP_CEILING_POINTS)
     return dict(tier="SCALP", score=round(mix, 4), consensus=int(consensus),
                 tp_points=round(tp, 1), sl_points=round(sl, 1),
                 be_trigger=float(getattr(config, be_key)),

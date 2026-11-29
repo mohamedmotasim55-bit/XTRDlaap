@@ -642,12 +642,15 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
                                0.78, "LIMIT", 12.0))
 
     # ---- 10. Micro swing exhaustion fade (engine #2) -------------------
+    hf_hour = c.hour_fraction
     MICRO_DIAG["swing_eval"] += 1
+    swing_session = (config.MICRO_SWING_SESSION_START <= hf_hour
+                     < config.MICRO_SWING_SESSION_END)
     if ("MicroSwing_ExhaustionFade" in enabled and c.rsi is not None
-            and c.ema13 is not None
+            and c.ema13 is not None and swing_session
             and (c.m15_adx is None or c.m15_adx < config.MICRO_SWING_MAX_M15_ADX)
             and c.atr_points >= config.MICRO_SWING_MIN_ATR
-            and c.pulse >= 1.45):
+            and c.pulse >= config.MICRO_SWING_MIN_PULSE):
         stretch = config.MICRO_SWING_STRETCH_ATR * (c.atr or 0.0)
         fired = False
         if (c.high - c.ema13 >= stretch and c.rsi > 74
@@ -667,44 +670,54 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
             MICRO_DIAG["swing_rej_adx"] += 1
         elif c.atr_points < config.MICRO_SWING_MIN_ATR:
             MICRO_DIAG["swing_rej_atr"] += 1
-        elif c.pulse < 1.45:
+        elif c.pulse < config.MICRO_SWING_MIN_PULSE:
             MICRO_DIAG["swing_rej_pulse"] += 1
 
-    # ---- 11. Sweep + FVG retest (engine #3) ----------------------------
-    hf_hour = c.hour_fraction
+    # ---- 11. Sweep + displacement trend continuation (engine #3) -------
     MICRO_DIAG["sweep_eval"] += 1
-    if "Micro_Sweep_FVG_Retest" in enabled:
+    if "Micro_Sweep_TrendContinuation" in enabled:
         if c.m15_adx is None:
             MICRO_DIAG["sweep_rej_adx"] += 1
-        elif not (config.MICRO_SWEEP_MIN_M15_ADX <= c.m15_adx <= config.MICRO_SWEEP_MAX_M15_ADX):
+        elif not (config.MICRO_SWEEP_TC_MIN_M15_ADX <= c.m15_adx
+                  <= config.MICRO_SWEEP_TC_MAX_M15_ADX):
             MICRO_DIAG["sweep_rej_adx"] += 1
-        elif c.pulse < 1.35:
+        elif c.pulse < config.MICRO_SWEEP_TC_MIN_PULSE:
             MICRO_DIAG["sweep_rej_pulse"] += 1
         elif config.MICRO_SWEEP_BLOCK_START <= hf_hour < config.MICRO_SWEEP_BLOCK_END:
             MICRO_DIAG["sweep_rej_session"] += 1
         else:
-            fvg_bull = _last(df, "fvg_bull")
-            fvg_bear = _last(df, "fvg_bear")
-            body = c.body
-            impulse = body >= 0.45 * rng
-            vwap_ok_buy = True if c.vwap_lo is None else c.close > c.vwap_lo
-            vwap_ok_sell = True if c.vwap_up is None else c.high >= c.vwap_up
+            impulse = c.body >= 0.45 * rng
+            h1_up, h1_dn = c.h1_up(), c.h1_dn()
             fired = False
+            # Sweep of a swing low inside an up-trending H1/M5 = liquidity grab
+            # that continues higher. Reversal fades were 0 % WR and are retired.
             if (c.swing_lo is not None and c.low < c.swing_lo and impulse
-                    and (fvg_bull or vwap_ok_buy)
-                    and (c.m5_up or c.m5_adx is None) and c.close > c.open_):
-                cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "BUY", 0.74, "LIMIT", 12.0))
+                    and h1_up and c.m5_up and c.close > c.open_):
+                cands.append(_cand(c, "Micro_Sweep_TrendContinuation", "BUY",
+                                   0.75, "LIMIT", 12.0))
                 fired = True
             if (c.swing_hi is not None and c.high > c.swing_hi and impulse
-                    and (fvg_bear or vwap_ok_sell)
-                    and (c.m5_dn or c.m5_adx is None) and c.close < c.open_):
-                cands.append(_cand(c, "Micro_Sweep_FVG_Retest", "SELL", 0.74, "LIMIT", 12.0))
+                    and h1_dn and c.m5_dn and c.close < c.open_):
+                cands.append(_cand(c, "Micro_Sweep_TrendContinuation", "SELL",
+                                   0.75, "LIMIT", 12.0))
                 fired = True
             MICRO_DIAG["sweep_fired" if fired else "sweep_rej_setup"] += 1
 
     if not cands:
         base_sig.reason = "no pulse-engine match"
         return base_sig
+
+    # ---- Strict BUY macro guard: reversal longs only while H1 is bullish
+    # and M5 momentum is real. Trend-continuation engines are exempt because
+    # they already require H1 + M5 alignment.
+    buy_ok = c.h1_up() and (c.m5_adx is None or c.m5_adx > 25)
+    if not buy_ok:
+        cands = [x for x in cands
+                 if not (x["direction"] == "BUY"
+                         and not x["strategy"].endswith("_TrendContinuation"))]
+        if not cands:
+            base_sig.reason = "strict BUY macro guard (H1/M5) blocked the setup"
+            return base_sig
 
     # ---- M15 macro-trend guard -----------------------------------------
     if c.m15_adx is not None and c.m15_adx > config.MACRO_GUARD_M15_ADX \

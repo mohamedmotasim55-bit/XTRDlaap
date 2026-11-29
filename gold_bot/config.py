@@ -128,15 +128,20 @@ NEW_MODELS = (
 )
 ALL_STRATEGIES = LEGACY_STRATEGIES + NEW_MODELS
 PULSE_MODELS = (
-    "Kalman_TickFlow_Oscillator", "MicroSwing_ExhaustionFade", "Micro_Sweep_FVG_Retest",
+    "MicroSwing_ExhaustionFade", "Kalman_TickFlow_Oscillator",
+    "Micro_Sweep_TrendContinuation",
+    "Pulse_ExhaustionDivergence", "Exhaustion_FOMOFade", "Pulse_ClimaxAbsorption",
 )
 ENABLED_STRATEGIES = PULSE_MODELS
 # Every pulse engine the code base can run (legacy ones stay available for
 # targeted research runs even though production only enables the council trio).
 ALL_PULSE_ENGINES = PULSE_MODELS + (
-    "Pulse_ExhaustionDivergence", "Pulse_ClimaxAbsorption", "Exhaustion_FOMOFade",
-    "Session_SwingSweep_Limit", "RealTick_VelocityStacker",
+    "Micro_Sweep_FVG_Retest", "Session_SwingSweep_Limit", "RealTick_VelocityStacker",
 )
+# Step 28: the kinematic sub-second engine is dead against a 26 pt spread
+# (banks 32 pts = 6 net while a 45 pt stop costs 71). Keep the code for
+# research runs only.
+ENABLE_KINEMATIC_HFT: bool = False
 KALMAN_MIN_STD_USD: float = 0.20
 PULSE_MIN_ATR_POINTS: float = 95.0
 SCALP_MIN_ATR_POINTS: float = 95.0  # legacy alias
@@ -166,8 +171,8 @@ DEVIATION_POINTS: int = 20              # max allowed slippage (points)
 LIMIT_TTL_SECONDS: int = 45             # micro-limit order lifetime
 LIMIT_OFFSET_MIN_POINTS: float = 12.0   # min price improvement vs trigger close
 LIMIT_OFFSET_MAX_POINTS: float = 16.0
-BREAKEVEN_TRIGGER_POINTS: float = 35.0  # Step 11 sweep winner: lock early, let TP run
-BREAKEVEN_LOCK_POINTS: float = 10.0     # lock this many points beyond entry at BE
+BREAKEVEN_TRIGGER_POINTS: float = 38.0  # Step 28: 38/12 two-stage BE
+BREAKEVEN_LOCK_POINTS: float = 12.0     # lock this many points beyond entry at BE
 TRAILING_START_POINTS: float = 115.0    # only trail after +115 pts (room for TP)
 TRAILING_ATR_MULT: float = 0.85         # trailing distance = mult * current ATR
 MIN_FREE_MARGIN_USD: float = 1.20       # realistic 1:3000 free-margin buffer
@@ -257,6 +262,7 @@ KIN_MAX_SPAN_MS: int = 450            # arrival shock (lambda >= 4*lambda0)
 KIN_MIN_DISPLACEMENT_PTS: float = 12.0
 KIN_MIN_EFFICIENCY: float = 0.85      # >= 7 of 8 ticks in impulse direction
 KIN_MAX_SPREAD_PTS: float = 28.0
+KIN_ENABLED: bool = False
 KIN_SL_POINTS: float = 45.0
 KIN_SL_SLIPPAGE_POINTS: float = 10.0
 KIN_LOCK_TRIGGER_POINTS: float = 30.0
@@ -270,11 +276,11 @@ KIN_MAX_TICKS: int = 25_000_000
 
 # ---- Trading council ---------------------------------------------------
 COUNCIL_MIN_VETO_CONFIDENCE: float = 0.70
-COUNCIL_TP_BOOST: float = 0.30
+COUNCIL_TP_BOOST: float = 0.25
 COUNCIL_SUPPORT_WINDOW_MINUTES: float = 3.0
-MICRO_TREND_ALIGN: bool = True
+MICRO_TREND_ALIGN: bool = False
 MICRO_TREND_ALIGN_ADX: float = 22.0
-MICRO_REGIME_MIRROR: bool = True
+MICRO_REGIME_MIRROR: bool = False
 MICRO_BIAS_FILTER: bool = False
 COUNCIL_FREE_ROLL_SLOTS: int = 1
 
@@ -286,25 +292,30 @@ KALMAN_WARMUP: int = 30
 KALMAN_TFI_WINDOW: int = 12
 KALMAN_TFI_FLIP: float = 0.10
 KALMAN_TFI_FAST: int = 4
-KALMAN_ENTRY_Z: float = 1.45
+KALMAN_ENTRY_Z: float = 2.15
+KALMAN_MIN_PULSE: float = 1.50
+KALMAN_MIN_WICK: float = 0.40
 KALMAN_MIN_STRETCH_POINTS: float = 40.0
 KALMAN_MIN_ATR_POINTS: float = 80.0
 KALMAN_MAX_M15_ADX: float = 30.0
 KALMAN_SL_POINTS: float = 58.0
-KALMAN_TP_MIN: float = 85.0
-KALMAN_TP_MAX: float = 175.0
-KALMAN_BE_TRIGGER: float = 34.0
-KALMAN_BE_LOCK: float = 10.0
+KALMAN_TP_MIN: float = 175.0
+KALMAN_TP_MAX: float = 340.0
+KALMAN_BE_TRIGGER: float = 38.0
+KALMAN_BE_LOCK: float = 12.0
 
 # ---- Micro-engine #2: swing exhaustion fade ----------------------------
-MICRO_SWING_MAX_M15_ADX: float = 25.0
+MICRO_SWING_MAX_M15_ADX: float = 26.0
 MICRO_SWING_MIN_ATR: float = 85.0
 MICRO_SWING_STRETCH_ATR: float = 1.6
+MICRO_SWING_MIN_PULSE: float = 1.45
+MICRO_SWING_SESSION_START: float = 8.5
+MICRO_SWING_SESSION_END: float = 18.5
 MICRO_SWING_SL_POINTS: float = 60.0
-MICRO_SWING_TP_MIN: float = 85.0
-MICRO_SWING_TP_MAX: float = 180.0
-MICRO_SWING_BE_TRIGGER: float = 35.0
-MICRO_SWING_BE_LOCK: float = 10.0
+MICRO_SWING_TP_MIN: float = 175.0
+MICRO_SWING_TP_MAX: float = 340.0
+MICRO_SWING_BE_TRIGGER: float = 38.0
+MICRO_SWING_BE_LOCK: float = 12.0
 
 # ---- Micro-engine #3: sweep + FVG retest -------------------------------
 MICRO_SWEEP_MIN_M15_ADX: float = 15.0
@@ -312,17 +323,24 @@ MICRO_SWEEP_MAX_M15_ADX: float = 38.0
 MICRO_SWEEP_BLOCK_START: float = 8.0
 MICRO_SWEEP_BLOCK_END: float = 9.5
 MICRO_SWEEP_SL_POINTS: float = 60.0
-MICRO_SWEEP_TP_MIN: float = 95.0
-MICRO_SWEEP_TP_MAX: float = 210.0
-MICRO_SWEEP_BE_TRIGGER: float = 35.0
-MICRO_SWEEP_BE_LOCK: float = 10.0
+MICRO_SWEEP_TP_MIN: float = 175.0
+MICRO_SWEEP_TP_MAX: float = 340.0
+MICRO_SWEEP_BE_TRIGGER: float = 38.0
+MICRO_SWEEP_BE_LOCK: float = 12.0
+MICRO_SWEEP_TC_MIN_M15_ADX: float = 18.0
+MICRO_SWEEP_TC_MAX_M15_ADX: float = 45.0
+MICRO_SWEEP_TC_MIN_PULSE: float = 1.30
 MICRO_SWEEP_LIMIT_TTL_BARS: int = 2
 MICRO_MAX_HOLD_MINUTES: int = 30
-MICRO_MIN_RR: float = 2.00          # net win / net loss floor after spread
+MICRO_MIN_RR: float = 2.40          # net win / net loss floor after spread
+MICRO_TP_FLOOR_POINTS: float = 175.0   # hard floor: $1.75 per 0.01 lot
+MICRO_TP_CEILING_POINTS: float = 420.0
+MICRO_SL_MIN_POINTS: float = 58.0
+MICRO_SL_MAX_POINTS: float = 74.0
 MICRO_SPREAD_POINTS: float = 26.0
 
 # ---- Execution upgrades ------------------------------------------------
 MACRO_GUARD_M15_ADX: float = 28.0
-MOMENTUM_STALL_PROFIT_POINTS: float = 40.0
+MOMENTUM_STALL_PROFIT_POINTS: float = 45.0
 MOMENTUM_STALL_VOL_RATIO: float = 0.90
 FREE_ROLL_RISK_FREE_POINTS: float = 10.0

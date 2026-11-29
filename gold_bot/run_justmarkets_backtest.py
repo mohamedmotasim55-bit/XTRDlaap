@@ -61,9 +61,12 @@ def main() -> int:
             print(f" M1 bar tick coverage     : {_audit['bar_coverage_pct']}%")
             print(f" synthetic ticks          : {_audit['synthetic']}")
             print("=================================================")
-            import kinematic_hft
-            kinematic_hft.run(ticks, point=info["point"],
-                              lot=0.01, verbose=True)
+            if config.ENABLE_KINEMATIC_HFT:
+                import kinematic_hft
+                kinematic_hft.run(ticks, point=info["point"],
+                                  lot=0.01, verbose=True)
+            else:
+                print("[SKIP] KinematicHFT disabled (spread-blind geometry, Step 28).")
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] real ticks unavailable: {exc}")
     except MT5ConnectionError as exc:

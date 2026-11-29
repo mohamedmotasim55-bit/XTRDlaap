@@ -44,21 +44,11 @@ def add_pulse(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-_ROW_CACHE = {}
-
-
 def _row(frame):
+    """Last bar as a dict. No cache: ``id()`` reuse returned stale rows."""
     if frame is None or not len(frame):
         return None
-    key = (id(frame), len(frame))
-    hit = _ROW_CACHE.get(key)
-    if hit is not None:
-        return hit
-    if len(_ROW_CACHE) > 6:
-        _ROW_CACHE.clear()
-    d = frame.iloc[-1].to_dict()
-    _ROW_CACHE[key] = d
-    return d
+    return frame.iloc[-1].to_dict()
 
 
 class PulseContext:

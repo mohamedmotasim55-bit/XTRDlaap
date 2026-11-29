@@ -76,7 +76,7 @@ def tick_flow_imbalance(opens, closes, window=None):
 
 
 KALMAN_DIAG = {k: 0 for k in ("eval", "rej_atr", "rej_adx", "rej_z", "rej_stretch",
-                             "rej_tfi", "rej_trend", "fired")}
+                             "rej_tfi", "rej_trend", "rej_pulse", "rej_wick", "fired")}
 
 
 def tfi_series(opens, closes, window=None):
@@ -97,6 +97,28 @@ def tfi_series(opens, closes, window=None):
     return (trailing(up, window) - trailing(down, window)) / float(window)
 
 
+def innovation_z(prices, window=None):
+    """Z-score of the last residual versus its own recent dispersion.
+
+    Standardising by the price dispersion (as ``kalman_series`` does) caps the
+    score near 1.5 for any sustained stretch, so an institutional 2.15-sigma
+    entry could never trigger. Dividing the residual by the residual volatility
+    gives the classical innovation z-score instead.
+    """
+    window = int(window or config.KALMAN_WARMUP)
+    mean, _, _ = kalman_series(prices)
+    resid = np.asarray(prices, dtype="float64") - mean
+    n = len(resid)
+    if n < window:
+        return np.zeros(n)
+    out = np.zeros(n)
+    floor = float(config.KALMAN_MIN_STD_USD)
+    for i in range(window - 1, n):
+        sd = float(np.std(resid[i - window + 1:i + 1]))
+        out[i] = resid[i] / max(sd, floor)
+    return out
+
+
 def evaluate(df, ctx):
     """Kalman + TFI ignition check on the last closed M1 bar."""
     KALMAN_DIAG["eval"] += 1
@@ -108,10 +130,14 @@ def evaluate(df, ctx):
     if ctx.m15_adx is not None and ctx.m15_adx >= config.KALMAN_MAX_M15_ADX:
         KALMAN_DIAG["rej_adx"] += 1
         return None
+    pulse = float(getattr(ctx, "pulse", 0.0) or 0.0)
+    if pulse < config.KALMAN_MIN_PULSE:
+        KALMAN_DIAG["rej_pulse"] += 1
+        return None
 
     closes = df["close"].to_numpy(dtype="float64")
     mean, std, zs = kalman_series(closes)
-    z = float(zs[-1])
+    z = float(innovation_z(closes)[-1])
     if not np.isfinite(z) or abs(z) < config.KALMAN_ENTRY_Z:
         KALMAN_DIAG["rej_z"] += 1
         return None
@@ -134,6 +160,14 @@ def evaluate(df, ctx):
     stretch_points = abs(overshoot) / point
     if stretch_points < config.KALMAN_MIN_STRETCH_POINTS:
         KALMAN_DIAG["rej_stretch"] += 1
+        return None
+    # Institutional extremes print a rejection wick; without one the stretch
+    # is just M1 noise and the spread eats the trade.
+    rng = float(getattr(ctx, "range", 0.0) or 0.0) or 1e-9
+    wick = (getattr(ctx, "wick_high", 0.0) if direction == "SELL"
+            else getattr(ctx, "wick_low", 0.0)) or 0.0
+    if wick < config.KALMAN_MIN_WICK * rng:
+        KALMAN_DIAG["rej_wick"] += 1
         return None
     # Do not fade into an actively trending tape: buying a dip is only a
     # reversion trade while the macro leg is not still accelerating lower.

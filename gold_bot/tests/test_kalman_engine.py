@@ -9,9 +9,18 @@ import kalman_engine as ke
 
 
 class Ctx:
-    def __init__(self, atr_points=120.0, m15_adx=22.0):
+    def __init__(self, atr_points=120.0, m15_adx=22.0, pulse=1.60,
+                 wick_high=0.60, wick_low=0.60, rng=1.25):
         self.atr_points = atr_points
         self.m15_adx = m15_adx
+        self.pulse = pulse
+        self.wick_high = wick_high
+        self.wick_low = wick_low
+        self.range = rng
+        self.point = 0.01
+        self.m5_slope = None
+        self.m15_close = None
+        self.m15_ema50 = None
 
 
 def frame(closes):
@@ -29,9 +38,10 @@ class TestKalman(unittest.TestCase):
         self.assertLess(abs(z[-1]), config.KALMAN_ENTRY_Z)
 
     def test_stretch_produces_high_zscore(self):
-        prices = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 1.2, 30)]
-        mean, std, z = ke.kalman_series(prices)
-        self.assertGreater(z[-1], config.KALMAN_ENTRY_Z)
+        prices = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 2.0, 30)]
+        z = ke.innovation_z(prices)
+        self.assertGreaterEqual(z[-1], config.KALMAN_ENTRY_Z)
+        self.assertLess(abs(ke.innovation_z(np.full(120, 2000.0))[-1]), 1e-9)
 
     def test_tfi_fast_window_flip(self):
         opens = np.ones(20)
@@ -60,9 +70,9 @@ class TestKalman(unittest.TestCase):
         closes = np.r_[2000 + np.zeros(80), 2000 + np.linspace(0, 2.0, 30)]
         df = frame(closes)
         # last two bars close down while price is stretched high -> TFI flips negative
-        df.loc[df.index[-3], "open"] = closes[-3] + 0.60
-        df.loc[df.index[-2], "open"] = closes[-2] + 0.60
-        df.loc[df.index[-1], "open"] = closes[-1] + 0.60
+        for k in (-3, -2, -1):
+            df.loc[df.index[k], "open"] = closes[k] + 0.60
+            df.loc[df.index[k], "high"] = closes[k] + 1.20
         res = ke.evaluate(df, Ctx())
         self.assertIsNotNone(res)
         self.assertEqual(res["direction"], "SELL")
@@ -73,8 +83,11 @@ class TestKalman(unittest.TestCase):
         df = frame(closes)
         df.loc[df.index[-1], "open"] = closes[-1] + 0.60
         df.loc[df.index[-2], "open"] = closes[-2] + 0.60
+        df.loc[df.index[-1], "high"] = closes[-1] + 1.20
+        df.loc[df.index[-2], "high"] = closes[-2] + 1.20
         self.assertIsNone(ke.evaluate(df, Ctx(atr_points=50.0)))
         self.assertIsNone(ke.evaluate(df, Ctx(m15_adx=40.0)))
+        self.assertIsNone(ke.evaluate(df, Ctx(pulse=1.0)))
 
 
 if __name__ == "__main__":

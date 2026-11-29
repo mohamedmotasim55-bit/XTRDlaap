@@ -61,10 +61,13 @@ class TestAdaptiveTrailing(unittest.TestCase):
 
 class TestRegistry(unittest.TestCase):
     def test_council_three_engine_registry(self):
-        self.assertEqual(len(config.PULSE_MODELS), 3)
+        self.assertEqual(len(config.PULSE_MODELS), 6)
         for name in ("Kalman_TickFlow_Oscillator", "MicroSwing_ExhaustionFade",
-                     "Micro_Sweep_FVG_Retest"):
+                     "Micro_Sweep_TrendContinuation", "Pulse_ExhaustionDivergence",
+                     "Exhaustion_FOMOFade", "Pulse_ClimaxAbsorption"):
             self.assertIn(name, config.PULSE_MODELS)
+        # the losing reversal sweep is retired from production
+        self.assertNotIn("Micro_Sweep_FVG_Retest", config.PULSE_MODELS)
         for retired in ("Pulse_LiquiditySweep_Snap", "InstantMomentum_SqueezeBreak",
                         "InstantMomentum_TickAcceleration", "GoldImpulse_PullbackSniper",
                         "MicroKeltner_SnapLimit", "Intraday_Level_RejectionPulse",
@@ -72,9 +75,8 @@ class TestRegistry(unittest.TestCase):
                         "M5_Absorption_M1Trigger", "H1_Trend_Pullback_Limit",
                         "M5_OrderBlock_Rebound"):
             self.assertNotIn(retired, config.PULSE_MODELS)
-        for legacy in ("Pulse_ClimaxAbsorption", "Exhaustion_FOMOFade",
-                       "RealTick_VelocityStacker"):
-            self.assertNotIn(legacy, config.PULSE_MODELS)
+        self.assertNotIn("RealTick_VelocityStacker", config.PULSE_MODELS)
+        self.assertFalse(config.ENABLE_KINEMATIC_HFT)
         self.assertEqual(config.MAX_BASE_TRADES, 2)
         self.assertEqual(config.MAX_TOTAL_TRADES_WITH_PYRAMID, 4)
         self.assertEqual(config.MAX_EXECUTIVE_SLOTS, 5)
@@ -117,3 +119,58 @@ class TestPulseEngines(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+def build_sweep_frame(h1_bullish=True, hour=10):
+    """Sweep of the prior swing low with a bullish impulse body."""
+    base = pd.Timestamp("2026-01-05 00:00")
+    rows = []
+    for i in range(120):
+        c = 2000.0 + (i % 5) * 0.1
+        rows.append(dict(time=base + pd.Timedelta(minutes=i), open=c,
+                         high=c + 0.3, low=c - 0.3, close=c, tick_volume=100))
+    c = rows[-1]["close"]
+    rows.append(dict(time=base + pd.Timedelta(minutes=120, hours=hour), open=c - 0.2,
+                     high=c + 1.4, low=c - 1.0, close=c + 1.2, tick_volume=600))
+    df = indicators.add_indicators(pd.DataFrame(rows))
+    df["swing_low_15"] = c + 0.05        # last bar trades below it
+    df["swing_high_15"] = c + 3.0
+    df["pulse_intensity"] = 1.60
+    df["session_pulse_active"] = 1
+    df["atr_points"] = 110.0
+    df["atr_14"] = 1.10
+    m5 = pd.DataFrame([dict(close=c + 1.2, m5_ema_21=c - 0.5, m5_adx_14=30.0,
+                            m5_ema21_slope=0.2)])
+    m15 = pd.DataFrame([dict(close=c + 1.2, ema_21=c + 0.5, ema_50=c - 0.5,
+                             adx_14=25.0, h1_close=(c + 2.0 if h1_bullish else c - 2.0),
+                             h1_ema_50=c)])
+    return df, m5, m15
+
+
+class TestStep28Council(unittest.TestCase):
+    def test_sweep_trend_continuation_requires_h1_alignment(self):
+        old = config.ENABLED_STRATEGIES
+        config.ENABLED_STRATEGIES = config.PULSE_MODELS
+        try:
+            df, m5, m15 = build_sweep_frame(h1_bullish=True)
+            sig = strategy_engine.generate_signal(df, "PULSE", m5, None, m15)
+            self.assertEqual(sig.strategy, "Micro_Sweep_TrendContinuation", sig.reason)
+            self.assertEqual(sig.signal, "BUY")
+
+            df2, m52, m152 = build_sweep_frame(h1_bullish=False)
+            sig2 = strategy_engine.generate_signal(df2, "PULSE", m52, None, m152)
+            self.assertNotEqual(sig2.strategy, "Micro_Sweep_TrendContinuation")
+        finally:
+            config.ENABLED_STRATEGIES = old
+
+    def test_kinematic_retired_and_reversal_sweep_retired(self):
+        self.assertFalse(config.ENABLE_KINEMATIC_HFT)
+        self.assertNotIn("Micro_Sweep_FVG_Retest", config.PULSE_MODELS)
+
+    def test_geometry_is_spread_proof(self):
+        t = dynamic_target_engine.micro_targets("MicroSwing_ExhaustionFade", 1.6, 110.0)
+        net_win = t["tp_points"] - config.MICRO_SPREAD_POINTS
+        net_loss = t["sl_points"] + config.MICRO_SPREAD_POINTS
+        self.assertGreaterEqual(t["tp_points"], config.MICRO_TP_FLOOR_POINTS)
+        self.assertGreaterEqual(net_win / net_loss, config.MICRO_MIN_RR - 1e-6)
+        self.assertEqual((t["be_trigger"], t["be_lock"]), (38.0, 12.0))

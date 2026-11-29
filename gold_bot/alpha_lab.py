@@ -143,10 +143,9 @@ def run_tournament(m1, m5, spread=26.0, point=0.01, ticks=None):
           f" | PF {_pf(full)} | MaxDD {full['max_drawdown_pct']:.1f}%")
     _dir_line("BUY vs SELL", full)
     print(" Engine-by-engine contribution (full 60 days):")
+    print(f"  {'Engine':<38}{'T':>4}{'WR':>7}{'PF':>7}{'Net$':>9}{'DD%':>7}")
     for name, d in sorted((full.get("by_strategy") or {}).items(), key=lambda x: -x[1]["net"]):
-        n = d.get("n", d.get("trades", 0))
-        wr = 100 * d["wins"] / n if n else 0.0
-        print(f"  {name:<32}{n:>5} trades  WR {wr:>5.1f}%  Net ${d['net']:>7.2f}")
+        _engine_line(name, d, full.get("trades") or [])
 
     solo = [t for t in (full.get("trades") or []) if int(t.get("consensus", 0) or 0) <= 1]
     cons = [t for t in (full.get("trades") or []) if int(t.get("consensus", 0) or 0) >= 2]
@@ -156,7 +155,16 @@ def run_tournament(m1, m5, spread=26.0, point=0.01, ticks=None):
             return
         net = sum(t["profit_usd"] for t in ts)
         wr = 100.0 * sum(1 for t in ts if t["profit_usd"] > 0) / len(ts)
-        print(f" {label:<26}{len(ts):>4} trades  WR {wr:>5.1f}%  Net ${net:>7.2f}")
+        gross_w = sum(t["profit_usd"] for t in ts if t["profit_usd"] > 0)
+        gross_l = -sum(t["profit_usd"] for t in ts if t["profit_usd"] <= 0)
+        pf = (gross_w / gross_l) if gross_l > 0 else float("inf")
+        eq = peak = dd = 0.0
+        for t in ts:
+            eq += t["profit_usd"]
+            peak = max(peak, eq)
+            dd = max(dd, peak - eq)
+        print(f" {label:<26}{len(ts):>4} trades  WR {wr:>5.1f}%  PF {pf:>5.2f}"
+              f"  Net ${net:>7.2f}  DD ${dd:>5.2f}")
     print("\n########## COUNCIL SOLO vs CONSENSUS ##########")
     _agg("Solo (1 engine)", solo)
     _agg("Consensus (2-3 engines)", cons)
@@ -183,6 +191,23 @@ def _agg_tiers(results):
             a["wins"] += d["wins"]
             a["net"] += d["net"]
     return agg
+
+
+def _engine_line(name, d, trades):
+    n = d.get("n", d.get("trades", 0))
+    wr = 100 * d["wins"] / n if n else 0.0
+    own = [t for t in trades if t.get("strategy") == name]
+    gw = sum(t["profit_usd"] for t in own if t["profit_usd"] > 0)
+    gl = -sum(t["profit_usd"] for t in own if t["profit_usd"] <= 0)
+    pf = (gw / gl) if gl > 0 else (float("inf") if gw else 0.0)
+    eq = peak = dd = 0.0
+    for t in own:
+        eq += t["profit_usd"]
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+    dd_pct = 100.0 * dd / 10.0
+    pf_s = "inf" if pf == float("inf") else f"{pf:.2f}"
+    print(f"  {name:<38}{n:>4}{wr:>6.1f}%{pf_s:>7}{d['net']:>9.2f}{dd_pct:>7.1f}")
 
 
 def _pf(r):
