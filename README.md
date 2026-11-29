@@ -36,7 +36,7 @@ gh run download <run-id> -D out
 | Item | Value |
 |---|---|
 | Broker | JustMarkets, Standard account, no commission |
-| Symbol | GBPJPY.m (point 0.001, 3-digit JPY quote) |
+| Symbol | GBPJPY.m (point 0.001, spread 21/32/425 pts min/avg/max) |
 | Period / model | M1 / Model=4 — every tick based on real ticks |
 | Leverage | 1:3000 |
 | Execution | ExecutionMode=15 ms (stress mode) |
@@ -45,7 +45,8 @@ gh run download <run-id> -D out
 ## Data
 
 `dataprep.yml` downloads **5 months (150 days)** of real GBPJPY ticks and caches them, so every
-test reuses the same data. All XAUUSD caches, reports and EAs were deleted on 2026-11-29.
+test reuses the same data: 40,932,902 ticks, 2026.07.01 → 2026.11.28, 100 % history quality
+(see `reports/lab_gbpjpy.md`). All XAUUSD caches, reports and EAs were deleted on 2026-11-29.
 
 ```
 gh workflow run dataprep.yml -f symbol=GBPJPY.m -f window_days=150 -f download_ticks=true
