@@ -31,6 +31,9 @@ input bool   InpUseBURST      = true;
 input bool   InpUsePERSIST    = true;
 input bool   InpUseBIGTICK    = true;
 input bool   InpUseEXHAUST    = true;
+input int    InpSessionFrom    = 0;      // server hour, inclusive (-1 = filter off)
+input int    InpSessionTo      = 24;     // server hour, exclusive
+input double InpSessionSpreadMul = 1.0;  // widen the impulse gate inside the session
 
 struct TR { double mid; long ms; };
 TR   buf[];
@@ -135,13 +138,15 @@ void Manage(MqlTick &q)
 void Open(int dir, MqlTick &q, double spread, int score)
 {
    double sl = NormalizeDouble(dir > 0 ? q.ask - InpSLPoints * pt : q.bid + InpSLPoints * pt, dg);
-   double tp = NormalizeDouble(dir > 0 ? q.ask + InpTPPoints * pt : q.bid - InpTPPoints * pt, dg);
+   double tp = 0;
+   if(InpTPPoints > 0)
+      tp = NormalizeDouble(dir > 0 ? q.ask + InpTPPoints * pt : q.bid - InpTPPoints * pt, dg);
    bool ok = (dir > 0 ? tr.Buy(InpLots, sym, 0, sl, tp, "TF600")
                       : tr.Sell(InpLots, sym, 0, sl, tp, "TF600"));
    if(ok)
    {
       nEntries++;
-      lastEntryMs = (long)GetTickCount64();
+      lastEntryMs = q.time_msc;
       if(fh != INVALID_HANDLE)
          FileWrite(fh, TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS), "ENTRY",
                    StringFormat("dir=%d score=%d spread=%.0f", dir, score, spread));
@@ -159,8 +164,17 @@ void OnTick()
    if(ct < 64) return;
    double spread = (q.ask - q.bid) / pt;
    if(spread > InpMaxSpreadPts) return;
+   bool inSession = true;
+   if(InpSessionFrom >= 0)
+   {
+      int hh = (int)((TimeCurrent() / 3600) % 24);
+      inSession = (InpSessionFrom <= InpSessionTo
+                   ? (hh >= InpSessionFrom && hh < InpSessionTo)
+                   : (hh >= InpSessionFrom || hh < InpSessionTo));
+      if(!inSession) return;
+   }
    if(Mine() >= InpMaxPositions) return;
-   if((long)GetTickCount64() - lastEntryMs < InpCooldownMs) return;
+   if(q.time_msc - lastEntryMs < InpCooldownMs) return;
 
    //--- shared measurements on the last 32 ticks
    int N = 32;
@@ -179,7 +193,7 @@ void OnTick()
 
    int scoreBuy = 0, scoreSell = 0;
 
-   if(InpUseIMB && MathAbs(imb) >= InpImbThreshold && MathAbs(movePts) >= spread * InpImpulseSpreadMul)
+   if(InpUseIMB && MathAbs(imb) >= InpImbThreshold && MathAbs(movePts) >= spread * InpImpulseSpreadMul * InpSessionSpreadMul)
    {
       if(imb > 0) scoreBuy++; else scoreSell++;
    }
