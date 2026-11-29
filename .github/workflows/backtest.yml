@@ -95,6 +95,10 @@ jobs:
           }
           $src = Join-Path $env:GITHUB_WORKSPACE "$env:EA_NAME.mq5"
           $bin = Join-Path $env:GITHUB_WORKSPACE "$env:EA_NAME.ex5"
+          if (-not (Test-Path $src) -and (Test-Path (Join-Path $env:GITHUB_WORKSPACE "tools/$env:EA_NAME.mq5"))) {
+            Copy-Item -Path "tools/$env:EA_NAME.mq5" -Destination $src -Force
+            Write-Host "EA taken from tools/: $env:EA_NAME.mq5"
+          }
           if (-not (Test-Path $src) -and -not (Test-Path $bin)) {
             Write-Error "Neither $env:EA_NAME.mq5 nor $env:EA_NAME.ex5 found at the repository root."
             exit 1
@@ -550,6 +554,12 @@ jobs:
         shell: pwsh
         run: |
           $common = Join-Path $env:APPDATA 'MetaQuotes\Terminal\Common\Files'
+          Get-ChildItem -Path $common -Filter '*.csv' -ErrorAction SilentlyContinue | ForEach-Object {
+            $out = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            Copy-Item $_.FullName (Join-Path $out $_.Name) -Force
+            Write-Host "common csv packaged: $($_.Name) $($_.Length) bytes"
+          }
           $src = Join-Path $common 'XTRD_TICKS.csv'
           if (Test-Path $src) {
             $out = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
