@@ -20,6 +20,9 @@ input int    InpMaxSeconds   = 14400;
 input int    InpCooldownSec  = 14400;
 input int    InpMaxPositions = 1;
 input double InpLots         = 0.01;
+input double InpBEProfitPts  = 0.0;    // move stop to entry at this profit (0 = off)
+input double InpTrailStartPts= 0.0;    // start trailing at this profit (0 = off)
+input double InpTrailPts     = 0.0;    // trail distance
 
 string sym = "";
 double pt = 0;
@@ -68,11 +71,30 @@ int Mine()
 
 void Manage()
 {
+   MqlTick q;
+   if(!SymbolInfoTick(sym, q)) return;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !PositionSelectByTicket(t)) continue;
       if(PositionGetString(POSITION_SYMBOL) != sym || (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      int pdir = (int)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? 1 : -1;
+      double open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curSL = PositionGetDouble(POSITION_SL);
+      double profitPts = (pdir > 0 ? q.bid - open : open - q.ask) / pt;
+      double newSL = curSL;
+      if(InpBEProfitPts > 0 && profitPts >= InpBEProfitPts)
+      {
+         double be = (pdir > 0 ? open + 2 * pt : open - 2 * pt);
+         if(pdir > 0 ? (curSL < be) : (curSL > be || curSL == 0)) newSL = be;
+      }
+      if(InpTrailStartPts > 0 && InpTrailPts > 0 && profitPts >= InpTrailStartPts)
+      {
+         double tr2 = (pdir > 0 ? q.bid - InpTrailPts * pt : q.ask + InpTrailPts * pt);
+         if(pdir > 0 ? (tr2 > newSL) : (tr2 < newSL || newSL == 0)) newSL = tr2;
+      }
+      if(newSL != curSL && newSL > 0)
+         tr.PositionModify(t, NormalizeDouble(newSL, dg), PositionGetDouble(POSITION_TP));
       int age = (int)(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME));
       if(age >= InpMaxSeconds)
       {
