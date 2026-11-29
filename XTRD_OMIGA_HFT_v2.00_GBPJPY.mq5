@@ -10,6 +10,9 @@
 #include <Trade/Trade.mqh>
 CTrade trade;
 
+//--- compile fix: MQL5 has no Clamp(); the EA calls it in 3 places
+double Clamp(double v,double lo,double hi) { return (v<lo?lo:(v>hi?hi:v)); }
+
 //----------------------------- INPUTS -------------------------------
 input group "01 - Symbol and execution"
 input string InpTradeSymbol             = "GBPJPY.m";
