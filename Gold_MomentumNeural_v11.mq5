@@ -56,6 +56,11 @@ int OnInit()
    trade.SetDeviationInPoints(20);
    trade.SetAsyncMode(false);
 
+   //--- runtime fix: the ring buffer was never allocated (line 113 crashed with
+   //    "array out of range" and killed the EA on the first tick)
+   ArrayResize(tickBids, 64);
+   ArrayInitialize(tickBids, 0.0);
+
 
    hEMA_Fast = iMA(_Symbol, PERIOD_M15, 20, 0, MODE_EMA, PRICE_CLOSE);
    hEMA_Slow = iMA(_Symbol, PERIOD_M15, 50, 0, MODE_EMA, PRICE_CLOSE);
