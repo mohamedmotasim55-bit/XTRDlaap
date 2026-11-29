@@ -604,7 +604,9 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         if stretched_hi and c.rsi > 74 and c.close < c.open_:
             cands.append(_cand(c, "Pulse_ExhaustionDivergence", "SELL", 0.73))
 
-    buy_ok = c.h1_up() and (c.m5_adx is None or c.m5_adx > 25)
+    m15_bull = (c.m15_ema21 is not None and c.m15_ema50 is not None
+                and c.m15_ema21 > c.m15_ema50)
+    buy_ok = c.h1_up() and m15_bull and (c.m5_adx is None or c.m5_adx > 25)
     if not buy_ok:
         cands = [x for x in cands if x["direction"] != "BUY"]
 
@@ -686,7 +688,7 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
         elif config.MICRO_SWEEP_BLOCK_START <= hf_hour < config.MICRO_SWEEP_BLOCK_END:
             MICRO_DIAG["sweep_rej_session"] += 1
         else:
-            impulse = c.body >= 0.45 * rng
+            impulse = c.body >= 0.55 * rng
             h1_up, h1_dn = c.h1_up(), c.h1_dn()
             fired = False
             # Sweep of a swing low inside an up-trending H1/M5 = liquidity grab
@@ -710,7 +712,9 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
     # ---- Strict BUY macro guard: reversal longs only while H1 is bullish
     # and M5 momentum is real. Trend-continuation engines are exempt because
     # they already require H1 + M5 alignment.
-    buy_ok = c.h1_up() and (c.m5_adx is None or c.m5_adx > 25)
+    m15_bull = (c.m15_ema21 is not None and c.m15_ema50 is not None
+                and c.m15_ema21 > c.m15_ema50)
+    buy_ok = c.h1_up() and m15_bull and (c.m5_adx is None or c.m5_adx > 25)
     if not buy_ok:
         cands = [x for x in cands
                  if not (x["direction"] == "BUY"
