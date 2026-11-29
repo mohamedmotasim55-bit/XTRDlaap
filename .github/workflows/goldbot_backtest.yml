@@ -85,6 +85,8 @@ jobs:
           exit $LASTEXITCODE
       - name: Run JustMarkets backtest
         shell: pwsh
+        env:
+          GOLDBOT_MODE: harvester
         run: |
           cd gold_bot
           New-Item -ItemType Directory -Force -Path logs | Out-Null

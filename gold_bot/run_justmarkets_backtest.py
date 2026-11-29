@@ -9,7 +9,9 @@ engines and prints the full coaching transcript plus the unified benchmark.
 """
 from __future__ import annotations
 
+import os
 import sys
+
 import config
 
 import quant_coach
@@ -81,6 +83,25 @@ def main() -> int:
     except MT5ConnectionError as exc:
         print(f"[ABORT] data fetch failed: {exc}")
         return 1
+
+    mode = os.environ.get("GOLDBOT_MODE", "all").lower()
+
+    if mode in ("all", "harvester"):
+        import harvester_backtest
+        print("\n########## GOLD 24/7 TRAILING HARVESTER (tick-exact replay) ##########")
+        res = harvester_backtest.simulate(
+            ticks, m1=m1, point=info["point"],
+            max_ticks=config.HARVESTER_MAX_TICKS)
+        harvester_backtest.print_report(res)
+        try:
+            import pandas as _pd
+            _pd.DataFrame(res.get("trades", [])).to_csv(
+                "logs/harvester_trades.csv", index=False)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warn] harvester csv: {exc}")
+
+    if mode == "harvester":
+        return 0
 
     if not config.DYNAMIC_ENGINES_ONLY:
         from alpha_lab import run_tournament

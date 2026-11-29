@@ -52,6 +52,7 @@ DYNAMIC_ENGINES_ONLY: bool = True
 RISK_SCALED_COMPOUNDING: bool = True
 RISK_PER_TRADE_PCT: float = 0.06
 MAX_TRADES_PER_DAY_DYNAMIC: int = 60
+HARVESTER_MAX_TICKS: int = 25_000_000
 MAX_SPREAD_POINTS: float = 34.0      # JustMarkets base ~26 pts; 38 tolerates normal vol
 MAX_OPEN_TRADES: int = 1             # strict single-position cap to protect $10
 DAILY_LOSS_LIMIT_USD: float = 1.50
