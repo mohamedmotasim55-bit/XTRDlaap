@@ -206,7 +206,7 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-XAUUSD.m-365-v3
+          key: mt5data-XAUUSD.m-365-v2
           restore-keys: |
             mt5data-XAUUSD.m-
             mt5data-
