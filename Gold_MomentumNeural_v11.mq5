@@ -170,7 +170,7 @@ void OnTick()
    if(CopyBuffer(hATR_M1, 0, 0, 2, atrM1) < 2) return;
 
 
-   double atrPts = atrM1 / point;
+   double atrPts = atrM1[0] / point;
    if(atrPts < spread * 1.4) return; // تجنب السوق الميت تماماً
 
 
@@ -190,8 +190,8 @@ void OnTick()
 
 
    // نقاط توافق الاتجاه العام M15 (وزن داعم: 20 نقطة - لا يمنع الدخول القوي وحده)
-   if(emaFast > emaSlow) buyScore += 20;
-   if(emaFast < emaSlow) sellScore += 20;
+   if(emaFast[0] > emaSlow[0]) buyScore += 20;
+   if(emaFast[0] < emaSlow[0]) sellScore += 20;
 
 
    //--- قرار التنفيذ: الدخول عند بلوغ درجة الثقة 80/100 (ركوب الزخم)
