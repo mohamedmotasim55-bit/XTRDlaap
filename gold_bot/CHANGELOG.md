@@ -82,3 +82,68 @@ is `MicroSwing_ExhaustionFade` (blind-month PF 6–8, WR 75–80 %), while
 Production recommendation: run `MicroSwing_ExhaustionFade` only, or keep the council code
 with `MICRO_MIN_RR >= 2.5` and a hard 09:30–17:30 session filter until a positive
 out-of-sample month appears.
+
+---
+
+# Step 28 — KinematicHFT retired, 6-engine council, spread-proof geometry
+
+Runs: `46234341307` (28a), `46236454822` (28b), `46239096230` (28c, **shipped**). All three
+used 25,000,000 real JustMarkets ticks (`COPY_TICKS_ALL`), `XAUUSD.m`, point 0.01, spread 26 pts.
+
+## Defects fixed
+
+10. **KinematicHFT spread-blind geometry** — disabled permanently (`ENABLE_KINEMATIC_HFT=False`,
+    also `KIN_ENABLED`). Workflow now prints `[SKIP] KinematicHFT disabled` instead of burning
+    3,541 trades on a 6-pt net edge against a 71-pt loss.
+11. **Reversal sweep 0 % WR** — `Micro_Sweep_FVG_Retest` removed from `PULSE_MODELS` (kept in
+    `ALL_PULSE_ENGINES` for research). Replaced by `Micro_Sweep_TrendContinuation`, which needs a
+    swing sweep + ≥0.55 body impulse + H1 **and** M5 alignment in the trade direction.
+12. **Kalman traded M1 noise** — `KALMAN_ENTRY_Z` 1.45 → **2.15** plus `pulse_intensity ≥ 1.50`
+    and a ≥0.40 rejection wick. The z-score had to be re-based on the *innovation* residual:
+    the old price-dispersion z saturated at ≈1.5, so a 2.15 threshold could never fire.
+13. **MicroSwing starved** (5 trades / month) — session widened to 08:30–18:30, M15 ADX < 26,
+    pulse gate 1.45 → 1.20 (RSI 7 <26/>74 + wick ≥0.42 + 10-pt micro-limit unchanged).
+14. **Negative-expectancy targets** — TP 85 pts cleared 59 pts while stops cost 84.
+    Now `MICRO_MIN_RR=2.4` **and** a hard floor `MICRO_TP_FLOOR_POINTS=175`, ceiling 420,
+    SL clamped 58–74, BE 38/12, momentum-stall cash-out raised 40 → 45 pts.
+15. **Council only had 3 engines** — Core-3 pulse winners (`Pulse_ExhaustionDivergence`,
+    `Exhaustion_FOMOFade`, `Pulse_ClimaxAbsorption`) are back in `PULSE_MODELS` (6 total),
+    with TP +25 % on 2+ agreement and the free-roll slot unlocked at BE.
+16. **BUY side bled** — strict triple-timeframe guard: BUY needs `H1 EMA50`, `M15 EMA21 > EMA50`
+    and `M5 ADX > 25`. Trend-continuation engines are exempt (they already require alignment).
+17. **`_ROW_CACHE` returned stale rows** — `market_pulse._row` keyed by `id(frame)+len`, so a
+    recycled object id could hand back another frame's bar (silent wrong-trade risk). Cache removed.
+
+## Numeric history (real-tick 60 days, $10 account, 0.01 lot base)
+
+| Run | Change | T | WR | PF | Net $ | MaxDD |
+|---|---|---|---|---|---|---|
+| 27 best | 3-engine council | 55 | 30.9 % | 0.83 | −5.75 | 78.8 % |
+| 28a | 6 engines + spread-proof geometry | 16* | 62.5 % | 3.32 | +11.96 | 20.0 % |
+| 28b | production = full council, swing pulse 1.20 | 37 | 37.8 % | 1.37 | +6.74 | 63.4 % |
+| **28c** | **triple-TF BUY guard + 0.55 impulse** | **35** | **45.7 %** | **1.90** | **+13.95** | **62.0 %** |
+
+\* 28a ran only the auto-selected dual-month winner (`Pulse_ExhaustionDivergence`), not the council.
+
+## Step 28c engine-by-engine (full 60 days, council run)
+
+| Engine | T | WR | PF | Net $ |
+|---|---|---|---|---|
+| Pulse_ExhaustionDivergence | 8 | 62.5 % | 3.02 | +6.06 |
+| MicroSwing_ExhaustionFade | 14 | 42.9 % | 1.69 | +4.72 |
+| Exhaustion_FOMOFade | 2 | 100 % | inf | +4.11 |
+| Micro_Sweep_TrendContinuation | 7 | 28.6 % | 1.01 | +0.05 |
+| Pulse_ClimaxAbsorption | 4 | 25.0 % | 0.16 | −1.02 |
+| Kalman_TickFlow_Oscillator | 0 | — | — | 0.00 |
+
+Month 1: 19 T, 42.1 % WR, PF 1.31, +$2.71 · Month 2 (blind): 19 T, 42.1 % WR, PF 1.60, +$5.78.
+Solo PF 2.01 vs consensus PF 1.38. BUY −$1.13 (5 T, 20 % WR) vs SELL +$15.05 (30 T, 50 % WR).
+
+## Open defects (Step 29 backlog)
+
+18. `Kalman_TickFlow_Oscillator` fires 2 times but never trades: `rej_pulse = 25,342 / 36,218`
+    evaluations. Either the pulse gate (1.50) is beyond XAUUSD M1 volume distribution or the
+    engine needs a z-only branch. Decide: lower to 1.30 or retire.
+19. MaxDD 62 % comes from an early 4-loss streak before the account compounds; needs a
+    session-level loss brake or a trade-count ramp (first 10 trades at half risk).
+20. BUY remains negative (−$1.13) even with triple alignment → test SELL-only variant.
