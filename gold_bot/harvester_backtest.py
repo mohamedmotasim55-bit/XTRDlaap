@@ -238,6 +238,7 @@ def sweep(ticks, m1=None, grid=None, point=0.01, min_trades=15):
         pf = r["tr_pf"] if r["tr_pf"] != float("inf") else 9.99
         return pf if r["tr_trades"] >= min_trades and r["tr_net"] > 0 else -1.0
     best = max(rows, key=score)
+    best["passed"] = score(best) > 0
     return rows, best
 
 
@@ -253,8 +254,12 @@ def print_sweep(rows, best):
         print(f" {r['impulse']:>4} {r['sl0']:>4} {r['trail']:>6} | {r['tr_trades']:>5} {f(r['tr_pf']):>6}"
               f" {r['tr_wr']:>6} {r['tr_net']:>8.2f} | {r['va_trades']:>5} {f(r['va_pf']):>6}"
               f" {r['va_wr']:>6} {r['va_net']:>8.2f} {r['va_dd']:>6.1f}")
-    print(f"\n BEST ON TRAIN: impulse={best['impulse']} sl={best['sl0']} trail={best['trail']}"
-          f" -> blind month PF {best['va_pf']}, net ${best['va_net']}, {best['va_trades']} trades")
+    if best.get("passed"):
+        print(f"\n BEST ON TRAIN: impulse={best['impulse']} sl={best['sl0']} trail={best['trail']}"
+              f" -> blind month PF {best['va_pf']}, net ${best['va_net']}, {best['va_trades']} trades")
+    else:
+        print("\n NO CONFIGURATION PASSED THE TRAIN FILTER (PF>1 with >=15 trades).")
+        print(" The impulse+trailing family has no measurable edge at this cost structure.")
 
 
 def print_report(r):

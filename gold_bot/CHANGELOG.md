@@ -243,3 +243,62 @@ out of sample.
 30. **Two-sided participation**: 78 % of the losses are single-bar stop-outs; require the entry
     bar to close back inside the prior range (rejection) instead of at its extreme.
 31. Keep the Step 28c council live until the dynamic suite shows PF ≥ 1.2 on the blind month.
+
+---
+
+# Step 30 — Gold24x7_TrailingHarvester.mq5: audit + tick-exact verdict
+
+Source added as `mql5/Gold24x7_TrailingHarvester.mq5` (v2.10), replayed by
+`harvester_backtest.py` on the same 25 M real JustMarkets ticks (run `46256066911`,
+`GOLDBOT_MODE=harvester`).
+
+## Defects found in the submitted EA (fixed in v2.10)
+
+32. **`ArrayRemove(ticks,0,cut)` on every tick** — O(n²) buffer shifting; replaced by a fixed
+    4096-slot ring plus a single compaction pass.
+33. **No stops-level check** — `PositionModify` with a BE/TP inside `SYMBOL_TRADE_STOPS_LEVEL`
+    is rejected by the server and the EA never looked at `ResultRetcode()`. Now every modify
+    goes through `StopsDistanceOk()` + `ModifySafe()` with retcode diagnostics, and prices are
+    normalised to `SYMBOL_TRADE_TICK_SIZE`.
+34. **`InpMaxSpread = 220` points = 8.5× the broker's 26-point spread**: the gate never fired, so
+    the EA traded through news-spike spreads. Added a relative gate
+    `spread <= 0.45 × live M1 ATR` next to the absolute ceiling.
+35. **No daily risk stop and no trade-count cap** — a bad session could burn the account in
+    minutes. Added `InpDailyLossStopPct = 6 %` (measured against the day's opening equity) and
+    `InpMaxTradesPerDay = 80`.
+36. **`GetRecentMovePoints()` compared against `ticks[0]`** which, after the trim, could be
+    arbitrarily old. The buffer now keeps exactly the `InpImpulseWindowSec` window.
+
+## Tick-exact replay of the default settings (60 days, 581 trades, $100)
+
+| Metric | Value |
+|---|---|
+| Net | **−$100.22 (account destroyed)** |
+| Win rate | 61.6 % |
+| Profit factor | **0.70** |
+| Average win / loss | **+65.4 / −150.0 pts** |
+| Break-even WR for that geometry | **69.6 %** |
+| Max drawdown | 105.8 % |
+| Exits | SL 223 · trailing 358 · EOD 0 |
+| Average spread paid | 26.1 pts/trade → **$151 of pure cost** on 581 trades |
+
+## Train/validate sweep (12 configurations, month 1 = train, month 2 = blind)
+
+| imp | sl | trail | train N | train PF | blind N | blind PF | blind net |
+|---|---|---|---|---|---|---|---|
+| 120 | 60 | 80 | 874 | 0.85 | 963 | 0.90 | −$34.44 |
+| 80 | 100 | 80 | 779 | 0.84 | 1299 | **1.01** | **+$6.55** |
+| 60 | 60 | 40 | 827 | 0.76 | 1240 | 0.90 | −$41.88 |
+| 80 | 60 | 40 | 668 | 0.68 | 912 | 0.80 | −$62.33 |
+
+**No configuration passes the train filter** (PF > 1 with ≥ 15 trades). The single blind
+PF > 1 (1.01, +$6.55) is overfit noise: it loses $54.79 in-sample and its trades/day (21)
+pays ~$270 of spread over two months on a $100 account.
+
+## Verdict
+
+The impulse + micro-trailing family is **structurally unprofitable** at 26 pts spread on a
+$100 account: the average win (+65 pts) is only 2.5× the spread, so the required win rate
+(69.6 %) exceeds what a 5-second displacement can predict (61.6 %). Cost is not a detail here —
+it is 151 % of the account. Any variant must first cut trades/day by ~10× and raise the average
+win above ~6× spread before the geometry can work.
