@@ -16,7 +16,7 @@ on:
         description: "Iteration tag used to name artifacts"
         default: "manual"
       symbol:
-        description: "Override the auto-detected gold symbol (empty = auto-detect)"
+        description: "Override the auto-detected GBPJPY symbol (empty = auto-detect)"
         default: ""
       ea:
         description: "Expert file base name to test (no extension). Required."
@@ -206,9 +206,9 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-XAUUSD.m-365-v1
+          key: mt5data-GBPJPY.m-150-v2
           restore-keys: |
-            mt5data-XAUUSD.m-
+            mt5data-GBPJPY.m-
             mt5data-
 
       - name: Resolve MT5 paths
@@ -283,7 +283,7 @@ jobs:
           Copy-Item $log (Join-Path $env:RUNNER_TEMP 'compile-artifact.log') -Force
           Write-Host "Compiled OK: $ex5 ($((Get-Item $ex5).Length) bytes)"
 
-      - name: Resolve gold symbol
+      - name: Resolve traded symbol
         shell: pwsh
         env:
           MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
@@ -331,14 +331,13 @@ jobs:
 
           $chosen = $env:SYMBOL_OVERRIDE
           if (-not $chosen) {
-            $gold = $rows | Where-Object { $_.name -match 'XAU' -or $_.path -match 'Gold|Metals' -or $_.description -match 'Gold' }
-            $gold | Select-Object -First 25 name, description, path, spread_pts | Format-Table -AutoSize | Out-String | Write-Host
-            $pick = $gold | Where-Object { $_.name -match '^XAUUSD' } | Sort-Object { $_.name.Length } | Select-Object -First 1
-            if (-not $pick) { $pick = $gold | Select-Object -First 1 }
+            $fx = $rows | Where-Object { $_.name -match 'GBPJPY' }
+            $fx | Select-Object -First 10 name, description, path, spread_pts | Format-Table -AutoSize | Out-String | Write-Host
+            $pick = $fx | Sort-Object { $_.name.Length } | Select-Object -First 1
             if ($pick) { $chosen = $pick.name }
           }
           if (-not $chosen) {
-            Write-Error 'No gold symbol found in the terminal symbol tree.'
+            Write-Error 'No GBPJPY symbol found in the terminal symbol tree.'
             exit 1
           }
           Write-Host "Using symbol: $chosen"

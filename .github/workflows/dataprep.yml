@@ -9,10 +9,10 @@ on:
     inputs:
       symbol:
         description: "Symbol to prepare"
-        default: "XAUUSD.m"
+        default: "GBPJPY.m"
       window_days:
         description: "Tick window in days to request"
-        default: "365"
+        default: "150"
       download_ticks:
         description: "true = request real ticks"
         default: "true"
@@ -24,8 +24,8 @@ concurrency:
 env:
   INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
   MT5_DIR: C:\mt5
-  SYMBOL: ${{ github.event.inputs.symbol || 'XAUUSD.m' }}
-  WINDOW_DAYS: ${{ github.event.inputs.window_days || '365' }}
+  SYMBOL: ${{ github.event.inputs.symbol || 'GBPJPY.m' }}
+  WINDOW_DAYS: ${{ github.event.inputs.window_days || '150' }}
   DL_TICKS: ${{ github.event.inputs.download_ticks || 'true' }}
 
 jobs:
@@ -88,7 +88,7 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-${{ github.event.inputs.symbol || 'XAUUSD.m' }}-${{ github.event.inputs.window_days || '365' }}-v1
+          key: mt5data-${{ github.event.inputs.symbol || 'GBPJPY.m' }}-${{ github.event.inputs.window_days || '150' }}-v2
 
       - name: Resolve MT5 paths
         shell: pwsh
@@ -192,7 +192,7 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-${{ github.event.inputs.symbol || 'XAUUSD.m' }}-${{ github.event.inputs.window_days || '365' }}-v1
+          key: mt5data-${{ github.event.inputs.symbol || 'GBPJPY.m' }}-${{ github.event.inputs.window_days || '150' }}-v2
 
       - name: Upload coverage
         if: always()
