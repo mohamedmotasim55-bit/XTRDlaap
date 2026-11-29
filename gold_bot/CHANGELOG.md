@@ -147,3 +147,99 @@ Solo PF 2.01 vs consensus PF 1.38. BUY −$1.13 (5 T, 20 % WR) vs SELL +$15.05 (
 19. MaxDD 62 % comes from an early 4-loss streak before the account compounds; needs a
     session-level loss brake or a trade-count ramp (first 10 trades at half risk).
 20. BUY remains negative (−$1.13) even with triple alignment → test SELL-only variant.
+
+---
+
+# Step 29 — 180° reset: 4 pure-dynamic microstructure engines + 2-stage evolutionary coach
+
+Runs on 25,000,000 real JustMarkets `XAUUSD.m` ticks (`COPY_TICKS_ALL`, spread 26.0 pts,
+point 0.01): `46247534026` (29a, first geometry) and `46250790548` (29b, risk-budgeted
+geometry — **current main**). Both completed green with 191 unit tests.
+
+## What was built
+
+| Piece | File | Content |
+|---|---|---|
+| 4 dynamic engines | `dynamic_engines.py` | `DynamicKalmanOscillator`, `TickImbalanceImpulseRider`, `MicroVolatilityVoidSnap`, `FractalRegimeAdaptiveEngine`; every gate is a **percentile rank** inside a rolling 300-bar window |
+| Unified organism | `dynamic_engines.UnifiedMasterEngine` | consent/veto merging, TP boost on agreement, parallel slots |
+| 100 % dynamic geometry | `dynamic_target_engine.dynamic_geometry()` | SL/TP/BE/trail as multiples of `micro_atr`, spread and **equity risk budget**; no point constant anywhere |
+| Exponential compounding | `dynamic_lot_sizer.risk_scaled_lot()` | `lot = equity * risk_pct / sl_points` (fraction of equity, not a dollar amount) |
+| Two-stage coach | `quant_coach.py` | Stage 1: 4 engines × 8 rounds (train M1, validate M2); Stage 2: `UnifiedMasterEngine` × 6 rounds; transcript printed every round |
+| Legacy purge | `config.py` | `PULSE_MODELS` = the 4 dynamic engines; Step 27/28 engines moved to `LEGACY_PULSE_ENGINES` (research only) |
+
+## Defects found *inside* Step 29 and fixed before shipping 29b
+
+21. **Quadratic cost in the snapshot** (825 µs/bar): converting whole sliced columns each bar
+    plus `np.quantile`. Replaced with zero-copy frame arrays + kth-selection quantiles (35 µs/bar).
+22. **Engines were not isolated in Stage 1** — every round backtested all four engines, so each
+    "engine" showed identical metrics. Fixed with `DynamicEngineSuite(engines=(name,))`.
+23. **Rejected mutations were re-proposed verbatim** forever. The coach now escalates the step
+    (`scale = 1 + 0.75 × rejects`) so it explores instead of looping.
+24. **`be_lock` (12 pts) < spread (26 pts)**: a "risk-free" exit booked a guaranteed
+    -14 pt loss. BE/trail are now fractions of the **target**, floored at 1.25×/3.4× spread.
+25. **Min-lot risk = 19 % per trade**: with SL ≈ 190 pts on a $10 account a 4-loss streak
+    was fatal (benchmark died at $1.90 after 4 trades). Stops are now capped by
+    `equity × risk_pct / 0.01` with a noise floor of `max(0.35·atr, 2.2·spread)`.
+26. **Static `MAX_SPREAD_POINTS`/`ATR_SPREAD_MULT`** (98-pt ATR requirement) silently rejected
+    100 % of dynamic signals in dynamic mode. Replaced by a dynamic friction test
+    (`spread ≤ 0.6·sl`).
+27. **Duplicate `RISK_PER_TRADE_PCT`** in `config.py` (the second value, 1.0, silently won).
+28. **Chasing extended moves**: added a percentile `chase_cap` so impulse/void/fractal engines
+    refuse entries already in the top 18 % of stretch.
+
+## Stage 1 transcript (run 29b, Month 1 train / Month 2 blind)
+
+| Engine | Hardened params | M1 (30 d) | M2 blind (48 d) |
+|---|---|---|---|
+| DynamicKalmanOscillator | z_q 0.90→0.80, tfi_q 0.55→0.45 | 11 T, 54.5 %, PF 2.75, +$9.49 | 26 T, 34.6 %, PF 0.72, −$4.58 |
+| TickImbalanceImpulseRider | λ_q 0.90→0.85, ofi 0.30→0.26 | 13 T, 15.4 %, PF 0.22, −$7.67 | 93 T, 36.6 %, PF 0.85, −$7.93 |
+| MicroVolatilityVoidSnap | exp_q 0.92→0.87, wick 0.38→0.34 | 22 T, 27.3 %, PF 0.48, −$7.54 | 33 T, 33.3 %, PF 0.58, −$7.81 |
+| FractalRegimeAdaptiveEngine | er_q 0.50→0.45 | 22 T, 18.2 %, PF 0.56, −$7.47 | 19 T, 21.1 %, PF 0.41, −$8.09 |
+
+## Stage 2 (UnifiedMasterEngine, 6 rounds) and benchmark
+
+Best Stage 2 config: slots 5, consent 1, risk 7 % → M1 24 T, 20.8 % WR, PF 0.59, −$7.57;
+M2 21 T, 23.8 %, PF 0.49, −$7.80.
+
+Full 60-day benchmark (25 M real ticks):
+`Initial $10.00 -> Final $1.90 (−81.0 %) | 25 trades | WR 20.0 % | PF 0.57 | MaxDD 114.7 %`
+UP 14 trades −$6.00 · DOWN 10 trades −$1.27 · SIDEWAYS 1 trade −$0.83.
+
+## The decisive measurement (1,567 coached trades)
+
+| Metric | Value |
+|---|---|
+| Win rate | **24.4 %** |
+| Average win | +146.9 pts |
+| Average loss | −94.5 pts |
+| Required WR to break even at this geometry | **39.1 %** |
+| Expectancy | **−35.6 pts/trade** |
+| Exits | SL 1,228 · stall/BE 216 (+101.5 pts avg) · TP 123 (+260.1 pts avg) |
+
+The engines are *negatively selective*: their entries hit the stop 78 % of the time while the
+geometry needs 61 %. This is an **entry-edge** failure, not a geometry failure — the coach
+proved it by moving every quantile, multiplier and risk fraction without ever reaching PF ≥ 1
+out of sample.
+
+## Verdict
+
+* Step 29 delivers the requested architecture (4 orthogonal dynamic engines, 100 % dynamic
+  targets, risk-scaled compounding, two-stage coach with full transcripts) and it runs end-to-end
+  on real ticks — but it is **not profitable**: PF 0.57, −81 % on the benchmark.
+* The only genuinely profitable real-tick configuration we have measured remains **Step 28c**
+  (`Exhaustion_FOMOFade` + `Pulse_ExhaustionDivergence` + `MicroSwing_ExhaustionFade` +
+  `Micro_Sweep_TrendContinuation`): 35 trades, 45.7 % WR, **PF 1.90, +$13.95 (+139.5 %)**.
+* Production switch: `config.DYNAMIC_ENGINES_ONLY = False` restores the 28c council. Keep it
+  `True` only for research runs of the dynamic suite.
+
+## Step 30 backlog (highest expected value first)
+
+28. **Entry selectivity**: require 2-engine consent inside the dynamic suite *as a hard floor*
+    (29b's coach lowered consent to 1 because volume was starved — the opposite of what the
+    statistics demand).
+29. **Session/liquidity filter**: 26 pts of spread on a ~57-pt M1 ATR consumes 46 % of the
+    stop; the same logic applied only in the London/NY overlap (ATR ≈ 120–180 pts) cuts that
+    to ~20 %.
+30. **Two-sided participation**: 78 % of the losses are single-bar stop-outs; require the entry
+    bar to close back inside the prior range (rejection) instead of at its extreme.
+31. Keep the Step 28c council live until the dynamic suite shows PF ≥ 1.2 on the blind month.
