@@ -206,6 +206,57 @@ def simulate(ticks, m1=None, point=0.01, lot=0.01, initial_balance=100.0,
     )
 
 
+def split_ticks(ticks, frac=0.5):
+    """Chronological train/validate split (no shuffling)."""
+    n = len(ticks)
+    cut = int(n * frac)
+    return ticks.iloc[:cut].reset_index(drop=True), ticks.iloc[cut:].reset_index(drop=True)
+
+
+def sweep(ticks, m1=None, grid=None, point=0.01, min_trades=15):
+    """Train/validate parameter sweep; returns (rows, best)."""
+    grid = grid or dict(
+        impulse=[60, 80, 120],
+        sl0=[60, 100],
+        trail=[40, 80],
+    )
+    tr, va = split_ticks(ticks)
+    rows = []
+    for imp in grid["impulse"]:
+        for sl0 in grid["sl0"]:
+            for tr_d in grid["trail"]:
+                kw = dict(impulse=imp, sl0=sl0, trail=tr_d, point=point, m1=m1)
+                a = simulate(tr, **kw)
+                b = simulate(va, **kw)
+                rows.append(dict(impulse=imp, sl0=sl0, trail=tr_d,
+                                 tr_trades=a["total_trades"], tr_pf=a["profit_factor"],
+                                 tr_wr=a["win_rate"], tr_net=a["net_profit"],
+                                 va_trades=b["total_trades"], va_pf=b["profit_factor"],
+                                 va_wr=b["win_rate"], va_net=b["net_profit"],
+                                 va_dd=b["max_drawdown_pct"]))
+    def score(r):
+        pf = r["tr_pf"] if r["tr_pf"] != float("inf") else 9.99
+        return pf if r["tr_trades"] >= min_trades and r["tr_net"] > 0 else -1.0
+    best = max(rows, key=score)
+    return rows, best
+
+
+def print_sweep(rows, best):
+    print("\n" + "=" * 96)
+    print("HARVESTER PARAMETER SWEEP  (Month 1 = train, Month 2 = blind validation)")
+    print("=" * 96)
+    print(f" {'imp':>4} {'sl':>4} {'trail':>6} | {'tr N':>5} {'tr PF':>6} {'tr WR':>6} {'tr net':>8}"
+          f" | {'va N':>5} {'va PF':>6} {'va WR':>6} {'va net':>8} {'va DD':>6}")
+    for r in sorted(rows, key=lambda x: -(x["tr_pf"] if x["tr_pf"] != float("inf") else 9.99)):
+        def f(v):
+            return "inf" if v == float("inf") else f"{v:.2f}"
+        print(f" {r['impulse']:>4} {r['sl0']:>4} {r['trail']:>6} | {r['tr_trades']:>5} {f(r['tr_pf']):>6}"
+              f" {r['tr_wr']:>6} {r['tr_net']:>8.2f} | {r['va_trades']:>5} {f(r['va_pf']):>6}"
+              f" {r['va_wr']:>6} {r['va_net']:>8.2f} {r['va_dd']:>6.1f}")
+    print(f"\n BEST ON TRAIN: impulse={best['impulse']} sl={best['sl0']} trail={best['trail']}"
+          f" -> blind month PF {best['va_pf']}, net ${best['va_net']}, {best['va_trades']} trades")
+
+
 def print_report(r):
     pf = "inf" if r["profit_factor"] == float("inf") else f"{r['profit_factor']:.2f}"
     print("\n" + "=" * 74)
@@ -219,5 +270,9 @@ def print_report(r):
           f" | spread {r['avg_spread']} pts")
     print(f" Exits: {r['exits']}")
     if r["trades"]:
-        cap = np.mean([t["mfe"] for t in r["trades"]])
-        print(f" Average MFE {cap:.1f} pts captured with {cap and (np.mean([t['points'] for t in r['trades']]) / cap * 100):.1f}% realised")
+        mfe = float(np.mean([t["mfe"] for t in r["trades"]]))
+        got = float(np.mean([t["points"] for t in r["trades"]]))
+        need = (-r["avg_loss_points"]) / (r["avg_win_points"] - r["avg_loss_points"]) * 100.0
+        print(f" Average MFE {mfe:.1f} pts | average realised {got:+.1f} pts"
+              f" | capture {100.0 * got / mfe if mfe else 0.0:.0f}%")
+        print(f" Break-even win rate for this geometry: {need:.1f}% (actual {r['win_rate']}%)")

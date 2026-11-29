@@ -93,6 +93,8 @@ def main() -> int:
             ticks, m1=m1, point=info["point"],
             max_ticks=config.HARVESTER_MAX_TICKS)
         harvester_backtest.print_report(res)
+        rows, best = harvester_backtest.sweep(ticks, m1=m1, point=info["point"])
+        harvester_backtest.print_sweep(rows, best)
         try:
             import pandas as _pd
             _pd.DataFrame(res.get("trades", [])).to_csv(
