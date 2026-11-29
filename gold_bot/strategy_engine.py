@@ -717,6 +717,22 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
             base_sig.reason = "macro guard blocked counter-trend entries"
             return base_sig
 
+    # ---- Multi-timeframe bias filter: only take setups that the M15/M5
+    # structure supports.  Two agreeing timeframes = hard one-way bias.
+    if config.MICRO_BIAS_FILTER:
+        votes = []
+        if None not in (c.m15_close, c.m15_ema50):
+            votes.append(c.m15_close > c.m15_ema50)
+        if None not in (c.m5_close, c.m5_ema21):
+            votes.append(c.m5_close > c.m5_ema21)
+        if len(votes) == 2 and all(votes):
+            cands = [x for x in cands if x["direction"] == "BUY"]
+        elif len(votes) == 2 and not any(votes):
+            cands = [x for x in cands if x["direction"] == "SELL"]
+        if not cands:
+            base_sig.reason = "multi-timeframe bias blocked the setup"
+            return base_sig
+
     # ---- Regime direction: a stretched market in a trending tape is a
     # pullback, not a reversal -- ride the trend instead of fading it.
     if (config.MICRO_TREND_ALIGN and None not in (c.m15_close, c.m15_ema50)
