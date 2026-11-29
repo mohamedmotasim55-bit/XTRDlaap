@@ -28,6 +28,29 @@ MICRO_SPECS = {
 }
 
 
+def dynamic_geometry(micro_atr, spread, sl_atr=1.10, tp_atr=2.40, tp_rr=2.20,
+                     be_frac=0.42, lock_frac=0.14, trail_frac=0.55):
+    """Step 29: SL/TP/BE/trail as pure multiples of live micro_atr + spread.
+
+    No constant is expressed in points: scaling ``micro_atr`` or ``spread``
+    moves every level proportionally, and the target always clears spread
+    friction by construction (``tp = max(tp_atr*atr, tp_rr*sl + spread)``).
+    """
+    atr = max(float(micro_atr or 0.0), 1e-9)
+    spread = max(float(spread or 0.0), 0.0)
+    sl = max(sl_atr * atr + 0.25 * spread, 0.35 * spread)
+    # reward/risk is measured *net* of the spread round-trip
+    tp = max(tp_atr * atr, tp_rr * (sl + spread) + spread)
+    tp = min(tp, 5.0 * sl)
+    net_rr = (tp - spread) / (sl + spread)
+    score = _clamp((net_rr - 1.0) / 3.0, 0.0, 1.0)
+    return dict(sl_points=round(sl, 1), tp_points=round(tp, 1),
+                be_trigger=round(be_frac * sl, 1),
+                be_lock=round(max(lock_frac * sl, 0.15 * spread), 1),
+                trail_start=round(trail_frac * sl, 1),
+                net_rr=round(net_rr, 3), score=score)
+
+
 def micro_targets(engine, pulse_intensity, atr_points, boost=0.0, consensus=1):
     """Fast micro-scalp geometry for the 3 council engines."""
     sl_key, tp_min_key, tp_max_key, be_key, lock_key = MICRO_SPECS[engine]

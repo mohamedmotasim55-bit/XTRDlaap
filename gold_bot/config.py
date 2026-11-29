@@ -46,6 +46,12 @@ MAGIC_NUMBER: int = 202699
 # Risk / safety
 # ---------------------------------------------------------------------------
 LOT_SIZE: float = 0.01               # fixed lot for the $10 micro-account
+
+# ---- Step 29: zero-legacy dynamic microstructure mode -------------------
+DYNAMIC_ENGINES_ONLY: bool = True
+RISK_SCALED_COMPOUNDING: bool = True
+RISK_PER_TRADE_PCT: float = 0.06
+MAX_TRADES_PER_DAY_DYNAMIC: int = 60
 MAX_SPREAD_POINTS: float = 34.0      # JustMarkets base ~26 pts; 38 tolerates normal vol
 MAX_OPEN_TRADES: int = 1             # strict single-position cap to protect $10
 DAILY_LOSS_LIMIT_USD: float = 1.50
@@ -71,7 +77,6 @@ REALTICK_BE_TRIGGER: float = 30.0
 REALTICK_BE_LOCK: float = 10.0
 SWINGSWEEP_LIMIT_TTL_BARS: int = 2   # equity guard; 3-loss pause handles micro-DD
 MAX_TRADES_PER_DAY: int = 25         # keep quality high, volume 50-80/week
-RISK_PER_TRADE_PCT: float = 1.0      # kept for reference / future dynamic sizing
 MAX_DAILY_DRAWDOWN_PCT: float = 4.0  # legacy % cap (superseded by DAILY_LOSS_LIMIT_USD)
 
 # ---------------------------------------------------------------------------
@@ -128,16 +133,19 @@ NEW_MODELS = (
 )
 ALL_STRATEGIES = LEGACY_STRATEGIES + NEW_MODELS
 PULSE_MODELS = (
-    "MicroSwing_ExhaustionFade", "Kalman_TickFlow_Oscillator",
-    "Micro_Sweep_TrendContinuation",
-    "Pulse_ExhaustionDivergence", "Exhaustion_FOMOFade", "Pulse_ClimaxAbsorption",
+    "DynamicKalmanOscillator", "TickImbalanceImpulseRider",
+    "MicroVolatilityVoidSnap", "FractalRegimeAdaptiveEngine",
 )
 ENABLED_STRATEGIES = PULSE_MODELS
-# Every pulse engine the code base can run (legacy ones stay available for
-# targeted research runs even though production only enables the council trio).
-ALL_PULSE_ENGINES = PULSE_MODELS + (
+# Step 29: production is 100 % dynamic microstructure.  The Step 27/28 engines
+# are kept only so their unit tests and research runs still work.
+LEGACY_PULSE_ENGINES = (
+    "MicroSwing_ExhaustionFade", "Kalman_TickFlow_Oscillator",
+    "Micro_Sweep_TrendContinuation", "Pulse_ExhaustionDivergence",
+    "Exhaustion_FOMOFade", "Pulse_ClimaxAbsorption",
     "Micro_Sweep_FVG_Retest", "Session_SwingSweep_Limit", "RealTick_VelocityStacker",
 )
+ALL_PULSE_ENGINES = PULSE_MODELS + LEGACY_PULSE_ENGINES
 # Step 28: the kinematic sub-second engine is dead against a 26 pt spread
 # (banks 32 pts = 6 net while a 45 pt stop costs 71). Keep the code for
 # research runs only.

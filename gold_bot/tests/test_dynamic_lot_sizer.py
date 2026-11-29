@@ -18,6 +18,21 @@ class FakeMT5:
         return v * 100
 
 class TestDynamicLotSizer(unittest.TestCase):
+    def setUp(self):
+        self._risk = config.RISK_SCALED_COMPOUNDING
+        config.RISK_SCALED_COMPOUNDING = False   # legacy schedule tests
+
+    def tearDown(self):
+        config.RISK_SCALED_COMPOUNDING = self._risk
+
+    def test_risk_scaled_compounding_grows_with_equity(self):
+        config.RISK_SCALED_COMPOUNDING = True
+        s = DynamicLotSizer(mt5_module=None)
+        lots = [s.size(e, e, sl_points=60.0) for e in (10.0, 100.0, 1000.0)]
+        self.assertAlmostEqual(lots[0], 0.01, places=2)
+        self.assertGreater(lots[1], lots[0])
+        self.assertGreater(lots[2], lots[1])
+
     def test_micro_tier(self):
         s = DynamicLotSizer(mt5_module=None)
         for eq in (8.0, 10.0, 15.0, 24.99):

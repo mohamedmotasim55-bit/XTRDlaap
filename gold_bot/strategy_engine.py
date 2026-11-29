@@ -148,6 +148,17 @@ def generate_signal(df: pd.DataFrame, mode: str, df_m5: Optional[pd.DataFrame] =
         sig.reason = f"mode '{mode}' not tradeable"
         return sig
 
+    import dynamic_engines as _dyn
+    if (getattr(config, "DYNAMIC_ENGINES_ONLY", False)
+            and set(config.ENABLED_STRATEGIES) & set(_dyn.ENGINE_NAMES)):
+        sig = _dyn.active_suite().signal(
+            df, point=getattr(config, "POINT_SIZE", 0.01))
+        if sig is None:
+            empty = Signal()
+            empty.reason = "no dynamic microstructure match"
+            return empty
+        return sig
+
     if set(config.ENABLED_STRATEGIES) & set(config.ALL_PULSE_ENGINES):
         return _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir,
                                    set(config.ENABLED_STRATEGIES), sig)

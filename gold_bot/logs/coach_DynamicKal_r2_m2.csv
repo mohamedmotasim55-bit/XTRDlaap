@@ -1,0 +1,6 @@
+ticket,strategy,direction,entry_price,sl,tp,close_price,profit_usd,profit_points,confidence,close_reason,tier
+1,DynamicKalmanOscillator,BUY,1985.279,1984.564,1987.782,1984.564,-0.97,-97.5,0.643,SL,SCALP
+2,DynamicKalmanOscillator,SELL,1977.2,1976.897,1974.713,1976.897,0.04,4.3,0.643,SL,SCALP
+3,DynamicKalmanOscillator,SELL,1969.477,1970.163,1967.04,1970.163,-0.95,-94.6,0.643,SL,SCALP
+4,DynamicKalmanOscillator,BUY,1930.991,1931.412,1933.502,1931.894,0.64,64.4,0.643,MOMENTUM_STALL,SCALP
+5,DynamicKalmanOscillator,BUY,1904.705,1905.347,1907.273,1905.883,0.92,91.8,0.643,MOMENTUM_STALL,SCALP

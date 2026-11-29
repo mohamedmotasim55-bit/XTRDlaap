@@ -61,13 +61,15 @@ class TestAdaptiveTrailing(unittest.TestCase):
 
 class TestRegistry(unittest.TestCase):
     def test_council_three_engine_registry(self):
-        self.assertEqual(len(config.PULSE_MODELS), 6)
-        for name in ("Kalman_TickFlow_Oscillator", "MicroSwing_ExhaustionFade",
-                     "Micro_Sweep_TrendContinuation", "Pulse_ExhaustionDivergence",
-                     "Exhaustion_FOMOFade", "Pulse_ClimaxAbsorption"):
+        self.assertEqual(len(config.PULSE_MODELS), 4)
+        for name in ("DynamicKalmanOscillator", "TickImbalanceImpulseRider",
+                     "MicroVolatilityVoidSnap", "FractalRegimeAdaptiveEngine"):
             self.assertIn(name, config.PULSE_MODELS)
-        # the losing reversal sweep is retired from production
-        self.assertNotIn("Micro_Sweep_FVG_Retest", config.PULSE_MODELS)
+        # Step 29: legacy engines are research-only again
+        for retired in ("Micro_Sweep_FVG_Retest", "MicroSwing_ExhaustionFade",
+                        "Pulse_ClimaxAbsorption"):
+            self.assertNotIn(retired, config.PULSE_MODELS)
+            self.assertIn(retired, config.ALL_PULSE_ENGINES)
         for retired in ("Pulse_LiquiditySweep_Snap", "InstantMomentum_SqueezeBreak",
                         "InstantMomentum_TickAcceleration", "GoldImpulse_PullbackSniper",
                         "MicroKeltner_SnapLimit", "Intraday_Level_RejectionPulse",
@@ -109,7 +111,7 @@ class TestPulseEngines(unittest.TestCase):
         df["time"] = df["time"] + pd.Timedelta(hours=12)
         df = indicators.add_indicators(df)
         old = config.ENABLED_STRATEGIES
-        config.ENABLED_STRATEGIES = config.PULSE_MODELS
+        config.ENABLED_STRATEGIES = ("MicroSwing_ExhaustionFade",)
         try:
             sig = strategy_engine.generate_signal(df, config.SESSION_MODE_MOMENTUM, df, df_m15=df)
         finally:
@@ -150,7 +152,7 @@ def build_sweep_frame(h1_bullish=True, hour=10):
 class TestStep28Council(unittest.TestCase):
     def test_sweep_trend_continuation_requires_h1_alignment(self):
         old = config.ENABLED_STRATEGIES
-        config.ENABLED_STRATEGIES = config.PULSE_MODELS
+        config.ENABLED_STRATEGIES = ("Micro_Sweep_TrendContinuation",)
         try:
             df, m5, m15 = build_sweep_frame(h1_bullish=True)
             sig = strategy_engine.generate_signal(df, "PULSE", m5, None, m15)

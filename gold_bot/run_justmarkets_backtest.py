@@ -1,22 +1,31 @@
 """
 run_justmarkets_backtest.py
 ===========================
-Live JustMarkets 60-day alpha discovery run.
+Live JustMarkets 60-day verification run (Step 29).
 
-Fetches 80,000 M1 (~60 days) and 16,000 M5 candles, then delegates to
-``alpha_lab.run_tournament``: 8 models ranked on Month 1, survivors combined
-and validated blind on Month 2.
+Fetches 80,000 M1 (~60 days), 16,000 M5 candles and 25M real ticks, then runs
+the two-stage evolutionary coach over the four pure-dynamic microstructure
+engines and prints the full coaching transcript plus the unified benchmark.
 """
 from __future__ import annotations
 
 import sys
 import config
 
-from alpha_lab import run_tournament
+import quant_coach
 from mt5_connector import MT5Connector, MT5ConnectionError
 
 M1_BARS = 80000
 M5_BARS = 16000
+
+
+def _split_months(m1, m5, days=30):
+    import pandas as pd
+    cut = pd.Timestamp(m1["time"].iloc[0]) + pd.Timedelta(days=days)
+    mask1 = pd.to_datetime(m1["time"]) < cut
+    mask5 = pd.to_datetime(m5["time"]) < cut
+    return (m1[mask1].reset_index(drop=True), m1[~mask1].reset_index(drop=True),
+            m5[mask5].reset_index(drop=True), m5[~mask5].reset_index(drop=True), cut)
 
 
 def main() -> int:
@@ -73,7 +82,15 @@ def main() -> int:
         print(f"[ABORT] data fetch failed: {exc}")
         return 1
 
-    run_tournament(m1, m5, spread=spread, point=info["point"], ticks=ticks)
+    if not config.DYNAMIC_ENGINES_ONLY:
+        from alpha_lab import run_tournament
+        run_tournament(m1, m5, spread=spread, point=info["point"], ticks=ticks)
+    else:
+        m1a, m1b, m5a, m5b, _cut = _split_months(m1, m5)
+        print(f"Month 1: {m1a['time'].iloc[0]} -> {m1a['time'].iloc[-1]} ({len(m1a)} bars)")
+        print(f"Month 2: {m1b['time'].iloc[0]} -> {m1b['time'].iloc[-1]} ({len(m1b)} bars)")
+        quant_coach.run_pipeline(m1a, m5a, m1b, m5b, spread=spread,
+                                 point=info["point"], ticks=ticks)
     conn.shutdown()
     return 0
 

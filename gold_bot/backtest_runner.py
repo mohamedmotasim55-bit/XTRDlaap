@@ -184,6 +184,9 @@ class BacktestRunner:
 
     def _run(self):
         m1 = self.m1
+        if getattr(config, "DYNAMIC_ENGINES_ONLY", False):
+            import dynamic_engines
+            dynamic_engines.set_frame_arrays(m1)
         n = len(m1)
         balance = self.initial_balance
         positions, trades = [], []
@@ -219,7 +222,7 @@ class BacktestRunner:
                                profit_usd=round(pnl, 2), profit_points=round(net, 1),
                                consensus=int(p.get("consensus", 0)),
                                confidence=p.get("conf", 0.0), close_reason=reason,
-                               tier=tier))
+                               tier=tier, regime=p.get("regime", "")))
             tt = audit.setdefault("tiers", {}).setdefault(
                 tier, {"trades": 0, "wins": 0, "net": 0.0})
             tt["trades"] += 1
@@ -265,7 +268,8 @@ class BacktestRunner:
                 return False
             lot = config.LOT_SIZE
             if self.use_dynamic_lots:
-                lot = self._sizer.size(equity, peak_equity, price=entry)
+                lot = self._sizer.size(equity, peak_equity, price=entry,
+                                       sl_points=abs(entry - sl) / self.point)
                 if n_open >= 1:
                     lot = min(lot, 0.01)
             margin_needed = lot * config.CONTRACT_SIZE * entry / config.ACCOUNT_LEVERAGE
@@ -398,7 +402,8 @@ class BacktestRunner:
             sub = m1.iloc[: i + 1]
             m5sub = self._m5_slice(i)
             m15sub = self._m15_slice(i)
-            regime = regime_detector.RegimeDetector.classify(sub, m5sub)
+            regime = (None if getattr(config, "DYNAMIC_ENGINES_ONLY", False)
+                      else regime_detector.RegimeDetector.classify(sub, m5sub))
             sig = strategy_engine.generate_signal(sub, mode, m5sub, regime=regime,
                                                   df_m15=m15sub,
                                                   tick_dir=self._tick_dir(i))
@@ -424,16 +429,26 @@ class BacktestRunner:
                 continue
 
             sl_points = abs(row["close"] - sig.sl) / self.point
-            is_tick = sig.strategy == "RealTick_VelocityStacker"
-            ratio_cap = config.REALTICK_SPREAD_SL_RATIO if is_tick else config.SPREAD_SL_RATIO
-            atr_mult = config.REALTICK_ATR_SPREAD_MULT if is_tick else config.ATR_SPREAD_MULT
-            if (self.spread_points > config.MAX_SPREAD_POINTS
-                    or self.spread_points > ratio_cap * sl_points
-                    or sig.atr_points < atr_mult * self.spread_points):
-                audit["spread"] += 1
-                continue
+            if getattr(config, "DYNAMIC_ENGINES_ONLY", False):
+                # dynamic friction test: the stop must be several spreads wide
+                if (self.spread_points > 0.60 * sl_points
+                        or sig.atr_points < 1.0 * self.spread_points):
+                    audit["spread"] += 1
+                    continue
+            else:
+                is_tick = sig.strategy == "RealTick_VelocityStacker"
+                ratio_cap = config.REALTICK_SPREAD_SL_RATIO if is_tick else config.SPREAD_SL_RATIO
+                atr_mult = config.REALTICK_ATR_SPREAD_MULT if is_tick else config.ATR_SPREAD_MULT
+                if (self.spread_points > config.MAX_SPREAD_POINTS
+                        or self.spread_points > ratio_cap * sl_points
+                        or sig.atr_points < atr_mult * self.spread_points):
+                    audit["spread"] += 1
+                    continue
 
-            if trades_today >= config.MAX_TRADES_PER_DAY:
+            daily_cap = (config.MAX_TRADES_PER_DAY_DYNAMIC
+                         if getattr(config, "DYNAMIC_ENGINES_ONLY", False)
+                         else config.MAX_TRADES_PER_DAY)
+            if trades_today >= daily_cap:
                 audit["daycap"] += 1
                 continue
 
@@ -450,7 +465,8 @@ class BacktestRunner:
                 continue
 
             sl, tp = sig.sl, sig.tp
-            if (equity < config.EARLY_SHIELD_EQUITY_USD
+            if (not getattr(config, "DYNAMIC_ENGINES_ONLY", False)
+                    and equity < config.EARLY_SHIELD_EQUITY_USD
                     and float(row.get("pulse_intensity", 0.0) or 0.0) < config.EARLY_TIGHT_SL_PULSE):
                 tight = config.EARLY_TIGHT_SL_POINTS * self.point
                 if abs(row["close"] - sl) > tight:
@@ -493,12 +509,19 @@ class BacktestRunner:
                     be_trigger=sig.be_trigger or config.BREAKEVEN_TRIGGER_POINTS,
                     be_lock=sig.be_lock or config.BREAKEVEN_LOCK_POINTS,
                     trail_start=sig.trail_start or config.TRAILING_START_POINTS,
-                    max_hold_minutes=sig.max_hold_minutes or 0)
+                    max_hold_minutes=sig.max_hold_minutes or 0,
+                    regime=sig.regime or "")
 
     @staticmethod
     def _stall_cashout(pos, profit_points, row, direction):
         """Bank an extended winner when the tape stalls or reverses hard."""
-        if profit_points < config.MOMENTUM_STALL_PROFIT_POINTS:
+        if getattr(config, "DYNAMIC_ENGINES_ONLY", False):
+            # dynamic threshold: half of this trade's own stop distance
+            sl_pts = abs(pos.get("entry", 0.0) - pos.get("sl", 0.0)) / 0.01
+            trigger = 0.55 * (sl_pts or config.MOMENTUM_STALL_PROFIT_POINTS)
+        else:
+            trigger = config.MOMENTUM_STALL_PROFIT_POINTS
+        if profit_points < trigger:
             return False
         vol = float(row.get("tick_volume", 0.0) or 0.0)
         vol_ma = float(row.get("vol_ma_10", 0.0) or 0.0)

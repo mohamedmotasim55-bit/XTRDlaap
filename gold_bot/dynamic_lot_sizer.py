@@ -95,8 +95,22 @@ class DynamicLotSizer:
             lot = round(lot - vstep, 2)
         return vmin
 
+    @staticmethod
+    def risk_scaled_lot(equity: float, sl_points: float, risk_pct: float) -> float:
+        """Continuous compounding: risk a fixed *fraction* of equity per trade.
+
+        XAUUSD: 1.00 lot = $1 per point, so ``lot = equity*risk_pct/sl_points``.
+        The fraction (not the dollar amount) is constant, which is what makes a
+        winning streak compound exponentially instead of linearly.
+        """
+        sl_points = float(sl_points or 0.0)
+        if equity <= 0 or sl_points <= 0 or risk_pct <= 0:
+            return 0.01
+        return float(equity) * float(risk_pct) / sl_points
+
     def size(self, equity: float, peak_equity: float = 0.0,
-             free_margin: Optional[float] = None, price: Optional[float] = None) -> float:
+             free_margin: Optional[float] = None, price: Optional[float] = None,
+             sl_points: Optional[float] = None) -> float:
         equity = float(equity or 0.0)
         if equity <= 0:
             equity = FALLBACK_EQUITY
@@ -104,8 +118,13 @@ class DynamicLotSizer:
 
         self._update_throttle(equity, peak_equity)
 
-        lot = self.base_lot(equity)
-        reason = f"base {lot:.2f} @ ${equity:.2f}"
+        if getattr(config, "RISK_SCALED_COMPOUNDING", False):
+            risk_pct = float(getattr(config, "RISK_PER_TRADE_PCT", 0.06))
+            lot = self.risk_scaled_lot(equity, sl_points or 60.0, risk_pct)
+            reason = f"risk {risk_pct:.0%} @ ${equity:.2f} sl={sl_points} -> {lot:.3f}"
+        else:
+            lot = self.base_lot(equity)
+            reason = f"base {lot:.2f} @ ${equity:.2f}"
 
         if self.throttled:
             lot = lot / 2.0

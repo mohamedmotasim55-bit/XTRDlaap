@@ -77,6 +77,12 @@ jobs:
           Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable',"/config:$ini"
           Start-Sleep -Seconds 45
           Get-Process terminal64 -ErrorAction SilentlyContinue | Select-Object Id,ProcessName | Format-Table
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          cd gold_bot
+          python -m unittest discover -s tests -v
+          exit $LASTEXITCODE
       - name: Run JustMarkets backtest
         shell: pwsh
         run: |
