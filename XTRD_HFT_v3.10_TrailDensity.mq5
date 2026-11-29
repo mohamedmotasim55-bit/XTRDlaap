@@ -23,6 +23,8 @@ input double InpTrailPts         = 20.0;  // trail distance
 input int    InpMaxSeconds       = 300;
 input int    InpMaxPositions     = 3;
 input double InpLots             = 0.01;
+input double InpPullbackFrac     = 0.0;   // 0 = enter at signal; 0.35 = wait for 35% retrace
+input int    InpWaitMs           = 20000;
 
 struct TR { double bid, ask, mid; long ms; };
 TR   buf[];
@@ -34,8 +36,13 @@ double stopsLvl = 0;
 CTrade tr;
 long   last_ms = 0;
 int    fh = INVALID_HANDLE;
-int    nEntries = 0, nExits = 0, nTrail = 0;
+int    nEntries = 0, nExits = 0, nTrail = 0, nSkips = 0;
 double sumCostPts = 0;
+
+bool   pend = false;
+int    pendDir = 0;
+double pendRef = 0, pendTarget = 0;
+long   pendDeadline = 0;
 
 void Push(MqlTick &q)
 {
@@ -64,7 +71,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    if(fh != INVALID_HANDLE) FileClose(fh);
-   PrintFormat("V310 entries=%d exits=%d trails=%d", nEntries, nExits, nTrail);
+   PrintFormat("V310 entries=%d exits=%d trails=%d skipped=%d", nEntries, nExits, nTrail, nSkips);
 }
 
 int Mine()
@@ -119,12 +126,29 @@ void Manage(MqlTick &q)
    }
 }
 
+void OpenTrade(int dir, MqlTick &q, double spread);
+
 void OnTick()
 {
    MqlTick q;
    if(!SymbolInfoTick(sym, q) || q.bid <= 0 || q.ask <= q.bid) return;
    Push(q);
    Manage(q);
+
+   if(pend)
+   {
+      double px = (pendDir > 0 ? q.ask : q.bid);
+      bool reached = (pendDir > 0 ? px <= pendTarget : px >= pendTarget);
+      if(reached)
+      {
+         double spr = (q.ask - q.bid) / pt;
+         pend = false;
+         OpenTrade(pendDir, q, spr);
+         return;
+      }
+      if((long)GetTickCount() > pendDeadline) { pend = false; nSkips++; }
+      return;
+   }
 
    if(ct < InpFastTicks + 4) return;
    long now = (long)TimeCurrent() * 1000;
@@ -152,6 +176,19 @@ void OnTick()
    int dir = (impulse > 0 ? 1 : -1);
    if(dir * imb <= 0) return;
 
+   if(InpPullbackFrac > 0.0 && !pend)
+   {
+      pend = true; pendDir = dir;
+      pendRef = (dir > 0 ? q.ask : q.bid);
+      pendTarget = pendRef - dir * MathAbs(impulse) * InpPullbackFrac * pt;
+      pendDeadline = (long)GetTickCount() + InpWaitMs;
+      return;
+   }
+   OpenTrade(dir, q, spread);
+}
+
+void OpenTrade(int dir, MqlTick &q, double spread)
+{
    double sl = (dir > 0 ? q.ask - InpSLPoints * pt : q.bid + InpSLPoints * pt);
    double tp = 0;
    if(InpTPPoints > 0) tp = (dir > 0 ? q.ask + InpTPPoints * pt : q.bid - InpTPPoints * pt);
@@ -159,9 +196,9 @@ void OnTick()
                       : tr.Sell(InpLots, sym, 0, NormalizeDouble(sl, dg), NormalizeDouble(tp, dg), "HFT310"));
    if(ok)
    {
-      last_ms = now; nEntries++; sumCostPts += spread;
+      last_ms = (long)TimeCurrent() * 1000; nEntries++; sumCostPts += spread;
       if(fh != INVALID_HANDLE)
          FileWrite(fh, TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS), "ENTRY",
-                   StringFormat("dir=%d imp=%.1f spread=%.0f", dir, impulse, spread));
+                   StringFormat("dir=%d spread=%.0f", dir, spread));
    }
 }
