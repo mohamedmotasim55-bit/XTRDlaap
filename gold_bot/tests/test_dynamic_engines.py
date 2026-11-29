@@ -64,10 +64,22 @@ class TestDynamicGeometry(unittest.TestCase):
                 net_loss = g["sl_points"] + spread
                 self.assertGreaterEqual(net_win / net_loss, 1.5)
 
-    def test_be_and_trail_are_fractions(self):
+    def test_be_and_trail_clear_the_spread(self):
         g = dte.dynamic_geometry(100.0, 26.0, be_frac=0.40, trail_frac=0.55)
-        self.assertAlmostEqual(g["be_trigger"], 0.40 * g["sl_points"], delta=0.2)
-        self.assertAlmostEqual(g["trail_start"], 0.55 * g["sl_points"], delta=0.2)
+        self.assertAlmostEqual(g["be_trigger"], 0.40 * g["tp_points"], delta=0.2)
+        self.assertAlmostEqual(g["be_lock"], 0.14 * g["tp_points"], delta=0.2)
+        self.assertGreaterEqual(g["be_trigger"], 3.0 * 26.0)
+        self.assertGreaterEqual(g["be_lock"], 1.25 * 26.0)
+        self.assertGreaterEqual(g["trail_start"], 3.4 * 26.0)
+        # a "break-even" exit must never book a spread-sized loss
+        self.assertGreater(g["be_lock"] - 26.0, 0.0)
+
+    def test_risk_budget_caps_the_stop(self):
+        small = dte.dynamic_geometry(300.0, 26.0, equity=10.0, risk_pct=0.06)
+        rich = dte.dynamic_geometry(300.0, 26.0, equity=1000.0, risk_pct=0.06)
+        self.assertLess(small["sl_points"], rich["sl_points"])
+        # the noise floor wins over the budget when one stop cannot be made tighter
+        self.assertLessEqual(small["sl_points"], max(0.35 * 300.0, 2.2 * 26.0))
 
 
 class TestUnifiedEngine(unittest.TestCase):

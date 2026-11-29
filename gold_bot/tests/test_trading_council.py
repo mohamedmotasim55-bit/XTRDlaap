@@ -77,11 +77,24 @@ class TestExecutionUpgrades(unittest.TestCase):
         import backtest_runner
         row = dict(open=2000.0, high=2001.0, low=1999.0, close=1999.2,
                    tick_volume=50, vol_ma_10=100)
-        self.assertTrue(backtest_runner.BacktestRunner._stall_cashout({}, 50.0, row, "BUY"))
-        calm = dict(open=2000.0, high=2001.0, low=1999.0, close=2000.5,
-                    tick_volume=120, vol_ma_10=100)
-        self.assertFalse(backtest_runner.BacktestRunner._stall_cashout({}, 50.0, calm, "BUY"))
-        self.assertFalse(backtest_runner.BacktestRunner._stall_cashout({}, 20.0, row, "BUY"))
+        old = config.DYNAMIC_ENGINES_ONLY
+        config.DYNAMIC_ENGINES_ONLY = False
+        try:
+            self.assertTrue(backtest_runner.BacktestRunner._stall_cashout({}, 50.0, row, "BUY"))
+            calm = dict(open=2000.0, high=2001.0, low=1999.0, close=2000.5,
+                        tick_volume=120, vol_ma_10=100)
+            self.assertFalse(backtest_runner.BacktestRunner._stall_cashout({}, 50.0, calm, "BUY"))
+            self.assertFalse(backtest_runner.BacktestRunner._stall_cashout({}, 20.0, row, "BUY"))
+        finally:
+            config.DYNAMIC_ENGINES_ONLY = old
+
+    def test_dynamic_stall_cashout_respects_spread(self):
+        import backtest_runner
+        row = dict(open=2000.0, high=2001.0, low=1999.0, close=1999.2,
+                   tick_volume=50, vol_ma_10=100)
+        pos = dict(entry=2000.0, sl=1999.34)          # 66-point stop
+        self.assertFalse(backtest_runner.BacktestRunner._stall_cashout(pos, 30.0, row, "BUY"))
+        self.assertTrue(backtest_runner.BacktestRunner._stall_cashout(pos, 60.0, row, "BUY"))
 
     def test_spread_cap_is_34_points(self):
         self.assertEqual(config.MAX_SPREAD_POINTS, 34.0)

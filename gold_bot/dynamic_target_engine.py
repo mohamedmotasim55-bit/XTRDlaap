@@ -29,7 +29,8 @@ MICRO_SPECS = {
 
 
 def dynamic_geometry(micro_atr, spread, sl_atr=1.10, tp_atr=2.40, tp_rr=2.20,
-                     be_frac=0.42, lock_frac=0.14, trail_frac=0.55):
+                     be_frac=0.42, lock_frac=0.14, trail_frac=0.55,
+                     equity=None, risk_pct=None, min_lot=0.01):
     """Step 29: SL/TP/BE/trail as pure multiples of live micro_atr + spread.
 
     No constant is expressed in points: scaling ``micro_atr`` or ``spread``
@@ -39,15 +40,28 @@ def dynamic_geometry(micro_atr, spread, sl_atr=1.10, tp_atr=2.40, tp_rr=2.20,
     atr = max(float(micro_atr or 0.0), 1e-9)
     spread = max(float(spread or 0.0), 0.0)
     sl = max(sl_atr * atr + 0.25 * spread, 0.35 * spread)
+    if equity and risk_pct:
+        # The minimum lot is the only size available to a micro account, so the
+        # stop distance *is* the risk control: never let one stop cost more than
+        # the per-trade risk budget (XAUUSD: 0.01 lot = $0.01 per point).
+        budget_pts = float(equity) * float(risk_pct) / (float(min_lot) * 1.0)
+        floor = max(0.35 * atr, 2.2 * spread)
+        sl = min(sl, max(floor, budget_pts))
     # reward/risk is measured *net* of the spread round-trip
     tp = max(tp_atr * atr, tp_rr * (sl + spread) + spread)
     tp = min(tp, 5.0 * sl)
+    # BE/trail are fractions of the *target*: protecting 14 % of a 3R target
+    # still books a real profit, whereas protecting 14 % of the stop books the
+    # spread.  Both are floored so they always clear the spread round-trip.
+    be_trigger = max(be_frac * tp, 3.0 * spread)
+    be_lock = max(lock_frac * tp, 1.25 * spread)
+    trail_start = max(trail_frac * tp, 3.4 * spread)
     net_rr = (tp - spread) / (sl + spread)
     score = _clamp((net_rr - 1.0) / 3.0, 0.0, 1.0)
     return dict(sl_points=round(sl, 1), tp_points=round(tp, 1),
-                be_trigger=round(be_frac * sl, 1),
-                be_lock=round(max(lock_frac * sl, 0.15 * spread), 1),
-                trail_start=round(trail_frac * sl, 1),
+                be_trigger=round(be_trigger, 1),
+                be_lock=round(be_lock, 1),
+                trail_start=round(trail_start, 1),
                 net_rr=round(net_rr, 3), score=score)
 
 

@@ -47,22 +47,23 @@ ENGINE_NAMES = (
 DEFAULT_PARAMS = {
     "DynamicKalmanOscillator": dict(
         z_quantile=0.90, tfi_quantile=0.55, velocity_cap_q=0.80,
-        sl_atr=1.15, tp_atr=2.60, tp_rr=2.30, be_frac=0.42, lock_frac=0.14,
+        sl_atr=1.15, tp_atr=1.90, tp_rr=1.90, be_frac=0.40, lock_frac=0.22,
         trail_frac=0.55, limit_frac=0.12, max_hold=28,
     ),
     "TickImbalanceImpulseRider": dict(
-        lambda_quantile=0.90, ofi_min=0.30, velocity_quantile=0.70,
-        sl_atr=0.95, tp_atr=2.20, tp_rr=2.10, be_frac=0.40, lock_frac=0.12,
+        lambda_quantile=0.90, ofi_min=0.30, velocity_quantile=0.70, chase_cap=0.80,
+        sl_atr=0.95, tp_atr=1.70, tp_rr=1.80, be_frac=0.40, lock_frac=0.22,
         trail_frac=0.50, limit_frac=0.00, max_hold=20,
     ),
     "MicroVolatilityVoidSnap": dict(
-        expansion_quantile=0.92, wick_frac=0.38, body_frac=0.45,
-        sl_atr=1.05, tp_atr=2.40, tp_rr=2.20, be_frac=0.38, lock_frac=0.12,
+        expansion_quantile=0.92, wick_frac=0.38, body_frac=0.45, chase_cap=0.85,
+        sl_atr=1.05, tp_atr=1.80, tp_rr=1.90, be_frac=0.38, lock_frac=0.22,
         trail_frac=0.45, limit_frac=0.00, max_hold=18,
     ),
     "FractalRegimeAdaptiveEngine": dict(
         er_quantile=0.50, stretch_quantile=0.85, wick_frac=0.38, body_frac=0.40,
-        sl_atr=1.10, tp_atr=2.80, tp_rr=2.40, be_frac=0.45, lock_frac=0.15,
+        chase_cap=0.82,
+        sl_atr=1.10, tp_atr=2.00, tp_rr=2.00, be_frac=0.45, lock_frac=0.22,
         trail_frac=0.60, limit_frac=0.10, max_hold=30,
     ),
 }
@@ -306,12 +307,13 @@ def snapshot(df, point=0.01, spread=None) -> Snapshot | None:
     )
 
 
-def _signal(name, direction, s: Snapshot, params, point):
+def _signal(name, direction, s: Snapshot, params, point, equity=None, risk_pct=None):
     """Build a Signal whose SL/TP/BE/trail are adaptive multiples."""
     geom = dte.dynamic_geometry(
         s.micro_atr, s.spread, sl_atr=params["sl_atr"], tp_atr=params["tp_atr"],
         tp_rr=params["tp_rr"], be_frac=params["be_frac"],
-        lock_frac=params["lock_frac"], trail_frac=params["trail_frac"])
+        lock_frac=params["lock_frac"], trail_frac=params["trail_frac"],
+        equity=equity, risk_pct=risk_pct)
     entry = s.close
     if direction == "BUY":
         sl, tp = entry - geom["sl_points"] * point, entry + geom["tp_points"] * point
@@ -362,6 +364,8 @@ def impulse_rider(s: Snapshot, p):
         return None
     if s.velocity_pct < p["velocity_quantile"]:
         return None
+    if s.stretch_pct > p["chase_cap"]:
+        return None                      # never chase an already-extended move
     if math.copysign(1.0, s.ofi) != math.copysign(1.0, s.velocity):
         return None
     return "BUY" if s.ofi > 0 else "SELL"
@@ -374,7 +378,8 @@ def void_snap(s: Snapshot, p):
     if s.expansion_pct < p["expansion_quantile"]:
         return None
     if s.body >= p["body_frac"] * s.rng:
-        # expansion burst: ride the direction of the displacement
+        if s.stretch_pct > p["chase_cap"]:
+            return None                  # the burst is already stretched
         return "BUY" if s.close > s.ema else "SELL"
     if s.wick_hi >= p["wick_frac"] * s.rng and s.close < s.ema:
         return "SELL"                   # long upper wick into the void
@@ -389,6 +394,8 @@ def void_snap(s: Snapshot, p):
 def fractal_regime(s: Snapshot, p):
     if s.er_pct >= p["er_quantile"]:
         # efficiency high = trend tape: stack with the mean slope
+        if s.stretch_pct > p["chase_cap"]:
+            return None
         if s.trend > 0 and s.close >= s.ema and s.body >= p["body_frac"] * s.rng:
             return "BUY"
         if s.trend < 0 and s.close <= s.ema and s.body >= p["body_frac"] * s.rng:
@@ -421,6 +428,8 @@ class DynamicEngineSuite:
         if unified:
             self.unified.update(unified)
         self.point = 0.01
+        self.equity = None
+        self.risk_pct = None
         self.last_snapshot = None
         self.fires = {k: 0 for k in ENGINE_NAMES}
 
@@ -443,7 +452,8 @@ class DynamicEngineSuite:
             return None
         if len(cands) == 1:
             name, direction = cands[0]
-            sig = _signal(name, direction, snap, self.params[name], point)
+            sig = _signal(name, direction, snap, self.params[name], point,
+                          self.equity, self.risk_pct)
             sig.council_consensus = 1
             return sig
         return self._unify(snap, cands, point)
@@ -461,7 +471,8 @@ class DynamicEngineSuite:
         if len(pool) < w["consent_min"] and len(pool) < len(cands):
             return None
         name, direction = max(pool, key=lambda c: self.params[c[0]]["tp_rr"])
-        sig = _signal(name, direction, snap, self.params[name], point)
+        sig = _signal(name, direction, snap, self.params[name], point,
+                      self.equity, self.risk_pct)
         sig.council_consensus = len(pool)
         sig.confidence_score = round(min(0.99, sig.confidence_score
                                         + 0.05 * (len(pool) - 1) * w["weight_scale"]), 3)

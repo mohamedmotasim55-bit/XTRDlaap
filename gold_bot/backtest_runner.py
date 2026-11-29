@@ -399,6 +399,12 @@ class BacktestRunner:
                     audit["limit_expired"] += 1
                     pending = None
 
+            if getattr(config, "DYNAMIC_ENGINES_ONLY", False):
+                import dynamic_engines
+                _suite = dynamic_engines.active_suite()
+                _suite.equity = equity
+                _suite.risk_pct = float(getattr(config, "RISK_PER_TRADE_PCT", 0.06))
+
             sub = m1.iloc[: i + 1]
             m5sub = self._m5_slice(i)
             m15sub = self._m15_slice(i)
@@ -518,7 +524,8 @@ class BacktestRunner:
         if getattr(config, "DYNAMIC_ENGINES_ONLY", False):
             # dynamic threshold: half of this trade's own stop distance
             sl_pts = abs(pos.get("entry", 0.0) - pos.get("sl", 0.0)) / 0.01
-            trigger = 0.55 * (sl_pts or config.MOMENTUM_STALL_PROFIT_POINTS)
+            trigger = max(0.55 * (sl_pts or config.MOMENTUM_STALL_PROFIT_POINTS),
+                          2.0 * float(getattr(config, "MICRO_SPREAD_POINTS", 26.0)))
         else:
             trigger = config.MOMENTUM_STALL_PROFIT_POINTS
         if profit_points < trigger:
