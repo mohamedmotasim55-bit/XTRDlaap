@@ -85,13 +85,16 @@ class TestPulseEngines(unittest.TestCase):
         df = build_climax_frame()
         old = config.ENABLED_STRATEGIES
         old_guard = config.MACRO_GUARD_M15_ADX
+        old_align = config.MICRO_TREND_ALIGN
         config.ENABLED_STRATEGIES = ("Pulse_ClimaxAbsorption",)
         config.MACRO_GUARD_M15_ADX = 100.0
+        config.MICRO_TREND_ALIGN = False
         try:
             sig = strategy_engine.generate_signal(df, config.SESSION_MODE_MOMENTUM, df, df_m15=df)
         finally:
             config.ENABLED_STRATEGIES = old
             config.MACRO_GUARD_M15_ADX = old_guard
+            config.MICRO_TREND_ALIGN = old_align
         self.assertIsNotNone(sig)
         self.assertEqual(sig.strategy, "Pulse_ClimaxAbsorption")
         self.assertEqual(sig.signal, "BUY")

@@ -119,12 +119,12 @@ def evaluate(df, ctx):
     opens = df["open"].to_numpy()
     tfi = tick_flow_imbalance(opens, closes)
     fast = tfi_series(opens, closes, config.KALMAN_TFI_FAST)[-1]
-    # Reversion trigger: the recent order flow must already lean back toward
-    # the mean -- selling pressure while price is stretched high (mirrored low).
-    if z > 0 and fast > -config.KALMAN_TFI_FLIP:
+    # Reversion trigger: 12-bar order flow must already lean back toward the
+    # mean (fast 4-bar flow is reported for diagnostics only).
+    if z > 0 and tfi > -config.KALMAN_TFI_FLIP:
         KALMAN_DIAG["rej_tfi"] += 1
         return None
-    if z < 0 and fast < config.KALMAN_TFI_FLIP:
+    if z < 0 and tfi < config.KALMAN_TFI_FLIP:
         KALMAN_DIAG["rej_tfi"] += 1
         return None
 

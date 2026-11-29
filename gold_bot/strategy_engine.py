@@ -717,13 +717,26 @@ def _build_pulse_signal(df, df_m5, df_m15, regime, tick_dir, enabled, base_sig):
             base_sig.reason = "macro guard blocked counter-trend entries"
             return base_sig
 
-    # ---- Trend alignment: only fade a stretched market when the higher
-    # timeframe is not driving hard in the opposite direction.
+    # ---- Regime direction: a stretched market in a trending tape is a
+    # pullback, not a reversal -- ride the trend instead of fading it.
     if (config.MICRO_TREND_ALIGN and None not in (c.m15_close, c.m15_ema50)
             and c.m15_adx is not None and c.m15_adx >= config.MICRO_TREND_ALIGN_ADX):
-        aligned_dir = "BUY" if c.m15_close > c.m15_ema50 else "SELL"
-        aligned_cands = [x for x in cands if x["direction"] == aligned_dir]
-        cands = aligned_cands or cands
+        trend_dir = "BUY" if c.m15_close > c.m15_ema50 else "SELL"
+        aligned_cands = [x for x in cands if x["direction"] == trend_dir]
+        if aligned_cands:
+            cands = aligned_cands
+        elif config.MICRO_REGIME_MIRROR:
+            mirrored = []
+            for cd in cands:
+                flip = dict(cd)
+                flip["direction"] = trend_dir
+                flip["strategy"] = cd["strategy"] + "_TrendContinuation"
+                flip["confidence"] = round(max(0.60, cd["confidence"] - 0.06), 3)
+                flip["limit_price"] = (c.limit_price("BUY", 12.0) if trend_dir == "BUY"
+                                       else c.limit_price("SELL", 12.0))
+                mirrored.append(flip)
+            cands = mirrored
+            MICRO_DIAG["regime_mirrored"] = MICRO_DIAG.get("regime_mirrored", 0) + len(mirrored)
 
     council = TradingCouncil()
     decision = council.decide(cands)

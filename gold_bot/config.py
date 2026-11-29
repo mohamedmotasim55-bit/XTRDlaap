@@ -274,6 +274,7 @@ COUNCIL_TP_BOOST: float = 0.30
 COUNCIL_SUPPORT_WINDOW_MINUTES: float = 3.0
 MICRO_TREND_ALIGN: bool = True
 MICRO_TREND_ALIGN_ADX: float = 22.0
+MICRO_REGIME_MIRROR: bool = True
 COUNCIL_FREE_ROLL_SLOTS: int = 1
 
 # ---- Micro-engine #1: Kalman tick-flow oscillator ----------------------
