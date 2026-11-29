@@ -1,2 +1,0 @@
-ticket,strategy,direction,entry_price,sl,tp,close_price,profit_usd,profit_points,confidence,close_reason,tier
-1,DynamicKalmanOscillator,SELL,2037.497,2037.398,2035.014,2037.105,0.13,13.2,0.643,MOMENTUM_STALL,SCALP

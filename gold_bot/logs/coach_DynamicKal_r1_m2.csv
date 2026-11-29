@@ -1,2 +1,0 @@
-ticket,strategy,direction,entry_price,sl,tp,close_price,profit_usd,profit_points,confidence,close_reason,tier
-1,DynamicKalmanOscillator,SELL,1977.2,1976.897,1974.713,1976.897,0.04,4.3,0.643,SL,SCALP
