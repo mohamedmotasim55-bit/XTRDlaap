@@ -68,6 +68,11 @@ three setups are mutually exclusive by construction (mean-reversion vs. sweep co
 8. **Spread cap too wide** for micro geometry (38 → 34 pts) and no free-roll slot: added
    `COUNCIL_FREE_ROLL_SLOTS = 1` so a risk-free position can unlock a 3rd entry.
 
+9. **Kinematic HFT engine is spread-blind** (separate report, 3 541 trades): it banks at
+   32 pts (6 pts net of spread) while a 45-pt stop costs 71 pts → PF 0.50, −$574.
+   `KIN_DECEL_PROFIT_POINTS` must be ≥ 3× spread and the lock trigger ≥ 55 pts, or the
+   engine should stay disabled in production.
+
 ## Verdict
 
 With a 26-pt spread on a $10 account the three-engine council is *net-negative on this

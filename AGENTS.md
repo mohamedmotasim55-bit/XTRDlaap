@@ -34,3 +34,17 @@ The EA file must sit in the repository root as `<EAName>.mq5`.
 - Never modify the user's EA beyond fixing trivial compile errors.
 - Never enable min-lot override or raise risk without explicit approval.
 - Run only the EA the user names.
+
+## gold_bot 3-engine council (Step 27) learnings
+
+- Full 60-day cloud verification lives in `.github/workflows/goldbot_backtest.yml`; every
+  run prints a per-engine tournament, solo-vs-consensus split, Kalman/micro diagnostics and
+  writes `logs/alpha_*.csv`.
+- With a 26-pt spread, any target below `RR*(SL+spread)+spread` is negative-EV. Keep
+  `config.MICRO_MIN_RR` >= 2.0 and never let a TP spec override the floor.
+- Mean-reversion fades lose in trending gold; `MICRO_TREND_ALIGN` + `MICRO_REGIME_MIRROR`
+  (trade continuation when M15 ADX >= 22) is the best-performing variant so far.
+- `np.convolve(mode="same")` is centred, not trailing — use cumulative-sum trailing windows
+  for any rolling flow metric.
+- Best achieved: PF 0.83, −$5.75/60 days; `MicroSwing_ExhaustionFade` is the only engine
+  positive in both months. Spread is the binding constraint on a $10 account.
