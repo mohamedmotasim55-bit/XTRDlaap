@@ -119,8 +119,8 @@ def run_tournament(m1, m5, spread=26.0, point=0.01, ticks=None):
               f" | PF {_pf(ens)} | MaxDD {ens['max_drawdown_pct']:.1f}%")
         _dir_line("Ensemble M2", ens)
 
-    production = tuple(winners) or tuple(config.PULSE_MODELS)
-    print(f"\n########## PRODUCTION PORTFOLIO ({len(production)} dual-month engines) ##########")
+    production = tuple(config.PULSE_MODELS)
+    print(f"\n########## PRODUCTION {len(production)}-ENGINE COUNCIL ##########")
     p1 = _run(m1a, m5a, production, "portfolio_m1", dynamic=True)
     p2 = _run(m1b, m5b, production, "portfolio_m2", dynamic=True)
     print(f" {'Window':<34}{'T':>6}{'WR':>7}{'PF':>7}{'Net$':>9}{'DD%':>7}")
