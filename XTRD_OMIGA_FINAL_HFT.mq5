@@ -17,11 +17,11 @@
 input string InpSymbol       = "XAUUSD.m";
 input ulong  InpMagic        = 99002611;
 input double InpLots         = 0.01;
-input int    InpMaxPositions = 5;
+input int    InpMaxPositions = 8;
 input int    InpHorizonSec   = 1800;
 input int    InpCooldownSec  = 60;
-input double InpTPPoints     = 400.0;
-input double InpSLPoints     = 120.0;
+input double InpTPPoints     = 200.0;
+input double InpSLPoints     = 100.0;
 input double InpBigTickMult  = 8.0;
 input double InpBigTickMinPts= 15.0;
 input double InpMaxSpreadPts = 14.0;   // raw-account guard
