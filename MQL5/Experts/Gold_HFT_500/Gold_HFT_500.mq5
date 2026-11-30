@@ -15,19 +15,19 @@
 #include "TickEngine.mqh"
 
 //--- 01 execution
-input int    InpMaxSpreadPoints     = 26;      // Max allowed spread, points
+input int    InpMaxSpreadPoints     = 32;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot per 10 USD equity
-input double InpTakeProfitPoints    = 45.0;    // Take profit, points
-input double InpStopLossPoints      = 25.0;    // Stop loss, points
-input double InpTrailingStartPoints = 32.0;    // Trailing starts, points
-input double InpTrailingStepPoints  = 5.0;     // Minimum trailing move, points
-input int    InpMaxConcurrentTrades = 2;       // Open positions cap
-input int    InpCooldownMs          = 1200;    // Milliseconds between entries
+input double InpTakeProfitPoints    = 42.0;    // Take profit, points
+input double InpStopLossPoints      = 75.0;    // Stop loss, points
+input double InpTrailingStartPoints = 30.0;    // Trailing starts, points
+input double InpTrailingStepPoints  = 4.0;     // Minimum trailing move, points
+input int    InpMaxConcurrentTrades = 4;       // Open positions cap
+input int    InpCooldownMs          = 800;     // Milliseconds between entries
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
 input double InpDailyProfitTarget   = 60.0;    // Daily profit target, account currency
-input double InpMaxDrawdownPct      = 35.0;    // Equity drawdown halt, percent
+input double InpMaxDrawdownPct      = 45.0;    // Daily equity drawdown halt, percent
 
 //--- 03 identity
 input ulong  InpMagicNumber         = 500777;  // Magic number

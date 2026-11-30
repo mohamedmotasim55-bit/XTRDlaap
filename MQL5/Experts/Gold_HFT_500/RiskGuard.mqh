@@ -4,6 +4,10 @@
 //|                                                                   |
 //|  Rules (see RULES.md): XAUUSD, Standard account, 1:3000.          |
 //|  Every function is safe to call on every tick.                    |
+//|                                                                   |
+//|  Day model: a trading day starts at 00:30 server time. The daily  |
+//|  drawdown baseline is re-armed at every new trading day, so a bad  |
+//|  day never disables the expert for the rest of the month.          |
 //+------------------------------------------------------------------+
 #ifndef __RISKGUARD_MQH__
 #define __RISKGUARD_MQH__
@@ -14,14 +18,14 @@
 #define RG_ROLLOVER_FROM_H  23
 #define RG_ROLLOVER_FROM_M  45
 #define RG_ROLLOVER_TO_M    30
+//--- market open is thin and noisy: 00:00 -> 01:30 server time
+#define RG_OPEN_BLOCK_TO_M  90
 //--- weekend window: Friday 23:00 -> Monday 00:30 server time
 #define RG_FRIDAY_CLOSE_H   23
 #define RG_MONDAY_OPEN_M    30
+//--- trading day boundary
+#define RG_DAY_START_MIN    30
 
-//+------------------------------------------------------------------+
-//| CRiskGuard                                                       |
-//| Holds the daily counters and the equity high-water mark so that   |
-//| every guard is a pure read of state that this class owns.         |
 //+------------------------------------------------------------------+
 class CRiskGuard
 {
@@ -31,10 +35,13 @@ protected:
    CTrade   m_trade;
 
    double   m_peakEquity;
+   double   m_dailyStartEquity;
    datetime m_dayStart;
    double   m_dayProfit;
    int      m_dayWins;
    bool     m_dayHalted;
+
+   datetime  TradingDayStart(const datetime t) const;
 
 public:
                      CRiskGuard(const string symbol = "", const ulong magic = 0);
@@ -42,7 +49,7 @@ public:
    void              SetSymbol(const string symbol);
 
    //--- 1. spread gate
-   bool              IsSpreadSafe(const int maxSpreadPoints = 26);
+   bool              IsSpreadSafe(const int maxSpreadPoints = 32);
 
    //--- 2. time gate, 24/7 protection
    bool              IsTradingTimeSafe();
@@ -59,23 +66,25 @@ public:
    int               CloseAllPositionsIfUnsafe();
 
    //--- read-only state for the dashboard
-   double            DayProfit()      const { return m_dayProfit; }
-   int               DayWins()        const { return m_dayWins;   }
-   double            PeakEquity()     const { return m_peakEquity;}
-   bool              DayHalted()      const { return m_dayHalted; }
+   double            DayProfit()         const { return m_dayProfit; }
+   int               DayWins()           const { return m_dayWins;   }
+   double            PeakEquity()        const { return m_peakEquity;}
+   double            DailyStartEquity()  const { return m_dailyStartEquity; }
+   bool              DayHalted()         const { return m_dayHalted; }
    void              ResetDay();
 };
 
 //+------------------------------------------------------------------+
 CRiskGuard::CRiskGuard(const string symbol, const ulong magic)
 {
-   m_symbol     = (symbol == "" ? _Symbol : symbol);
-   m_magic      = magic;
-   m_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
-   m_dayStart   = 0;
-   m_dayProfit  = 0.0;
-   m_dayWins    = 0;
-   m_dayHalted  = false;
+   m_symbol           = (symbol == "" ? _Symbol : symbol);
+   m_magic            = magic;
+   m_peakEquity       = AccountInfoDouble(ACCOUNT_EQUITY);
+   m_dailyStartEquity = m_peakEquity;
+   m_dayStart         = 0;
+   m_dayProfit        = 0.0;
+   m_dayWins          = 0;
+   m_dayHalted        = false;
    m_trade.SetExpertMagicNumber(magic);
    m_trade.SetDeviationInPoints(30);
    m_trade.SetTypeFillingBySymbol(m_symbol);
@@ -96,16 +105,30 @@ void CRiskGuard::SetSymbol(const string symbol)
 
 void CRiskGuard::ResetDay()
 {
-   m_dayStart  = 0;
-   m_dayProfit = 0.0;
-   m_dayWins   = 0;
-   m_dayHalted = false;
+   m_dayStart         = 0;
+   m_dayProfit        = 0.0;
+   m_dayWins          = 0;
+   m_dayHalted        = false;
+   m_dailyStartEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+}
+
+//+------------------------------------------------------------------+
+//| A trading day runs from 00:30 to 00:30 server time.               |
+//+------------------------------------------------------------------+
+datetime CRiskGuard::TradingDayStart(const datetime t) const
+{
+   MqlDateTime dt;
+   TimeToStruct(t, dt);
+   datetime midnight = t - (datetime)(dt.hour * 3600 + dt.min * 60 + dt.sec);
+   if(dt.hour * 60 + dt.min < RG_DAY_START_MIN)
+      return midnight - 86400;
+   return midnight;
 }
 
 //+------------------------------------------------------------------+
 //| 1. Spread gate. True only for 0 < spread <= maxSpreadPoints.      |
 //+------------------------------------------------------------------+
-bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 26)
+bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 32)
 {
    if(maxSpreadPoints <= 0) return false;
    MqlTick q;
@@ -118,7 +141,7 @@ bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 26)
 
 //+------------------------------------------------------------------+
 //| 2. Time gate on server time.                                      |
-//|    false during the daily rollover and over the weekend.          |
+//|    false during the rollover, the noisy open and the weekend.     |
 //+------------------------------------------------------------------+
 bool CRiskGuard::IsTradingTimeSafe()
 {
@@ -132,6 +155,9 @@ bool CRiskGuard::IsTradingTimeSafe()
    //--- daily rollover 23:45 -> 00:30
    if(minutes >= RG_ROLLOVER_FROM_H * 60 + RG_ROLLOVER_FROM_M) return false;
    if(minutes < RG_ROLLOVER_TO_M) return false;
+
+   //--- market open 00:00 -> 01:30: thin book, wide and jumpy spread
+   if(minutes < RG_OPEN_BLOCK_TO_M) return false;
 
    //--- Friday late close -> Monday open
    if(dt.day_of_week == 5 && dt.hour >= RG_FRIDAY_CLOSE_H) return false;
@@ -189,8 +215,9 @@ double CRiskGuard::CalculateDynamicLot(const double riskPercent, const double ba
 
 //+------------------------------------------------------------------+
 //| 4. Daily and equity guards.                                        |
-//|    Rebuilds the day counters from closed deals, updates the peak   |
-//|    equity, then returns false when the day must stop.              |
+//|    Rebuilds the day counters from closed deals, re-arms the daily  |
+//|    drawdown baseline on a new trading day, then returns false when |
+//|    the day must stop.                                              |
 //+------------------------------------------------------------------+
 bool CRiskGuard::CheckDailyAndEquityGuards(const double dailyTargetProfit,
                                            const double maxDrawdownPercent,
@@ -199,20 +226,25 @@ bool CRiskGuard::CheckDailyAndEquityGuards(const double dailyTargetProfit,
    datetime serverNow = TimeTradeServer();
    if(serverNow <= 0) serverNow = TimeCurrent();
 
-   MqlDateTime dt;
-   TimeToStruct(serverNow, dt);
-   datetime dayStart = serverNow - (datetime)(dt.hour * 3600 + dt.min * 60 + dt.sec);
-   if(dayStart != m_dayStart)
+   datetime dayKey = TradingDayStart(serverNow);
+   if(dayKey != m_dayStart)
    {
-      m_dayStart  = dayStart;
-      m_dayProfit = 0.0;
-      m_dayWins   = 0;
-      m_dayHalted = false;
+      m_dayStart         = dayKey;
+      m_dayProfit        = 0.0;
+      m_dayWins          = 0;
+      m_dayHalted        = false;
+      m_dailyStartEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    }
+
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(equity > m_peakEquity) m_peakEquity = equity;
+
+   //--- the day is lost: stop until the next trading day
+   if(m_dayHalted) return false;
 
    double profit = 0.0;
    int    wins   = 0;
-   if(HistorySelect(dayStart, serverNow))
+   if(HistorySelect(m_dayStart, serverNow))
    {
       int total = HistoryDealsTotal();
       for(int i = 0; i < total; i++)
@@ -233,21 +265,21 @@ bool CRiskGuard::CheckDailyAndEquityGuards(const double dailyTargetProfit,
    m_dayProfit = profit;
    m_dayWins   = wins;
 
-   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
-   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
-   if(equity > m_peakEquity) m_peakEquity = equity;
-
    //--- daily goals reached: stop for the day
    if(targetDailyWins > 0 && m_dayWins >= targetDailyWins) { m_dayHalted = true; return false; }
    if(dailyTargetProfit > 0.0 && m_dayProfit >= dailyTargetProfit) { m_dayHalted = true; return false; }
 
-   //--- equity guards: drawdown from the high-water mark, and from balance
-   if(maxDrawdownPercent > 0.0)
+   //--- drawdown measured from the equity at the start of this trading day
+   if(maxDrawdownPercent > 0.0 && m_dailyStartEquity > 0.0)
    {
-      if(m_peakEquity > 0.0 && equity <= m_peakEquity * (1.0 - maxDrawdownPercent / 100.0))
-      { m_dayHalted = true; return false; }
-      if(balance > 0.0 && equity <= balance * (1.0 - maxDrawdownPercent / 100.0))
-      { m_dayHalted = true; return false; }
+      double floorEquity = m_dailyStartEquity * (1.0 - maxDrawdownPercent / 100.0);
+      if(equity <= floorEquity)
+      {
+         m_dayHalted = true;
+         PrintFormat("RiskGuard: daily drawdown halt, equity %.2f <= %.2f (%.0f%% of %.2f)",
+                     equity, floorEquity, maxDrawdownPercent, m_dailyStartEquity);
+         return false;
+      }
    }
 
    return true;
@@ -281,7 +313,7 @@ int CRiskGuard::CloseAllPositionsIfUnsafe()
 //+------------------------------------------------------------------+
 CRiskGuard g_riskGuard(_Symbol, 0);
 
-bool   IsSpreadSafe(const int maxSpreadPoints = 26)
+bool   IsSpreadSafe(const int maxSpreadPoints = 32)
 { return g_riskGuard.IsSpreadSafe(maxSpreadPoints); }
 
 bool   IsTradingTimeSafe()
