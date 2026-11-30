@@ -103,20 +103,20 @@ CTickEngine::CTickEngine(const string symbol)
    m_cooldownMs      = 300;
 
    //--- tuned for XAUUSD.m on a 26-32 point spread feed
-   m_impulseTicks      = 5;
-   m_minImpulsePoints  = 12.0;
-   m_maxImpulseMs      = 2000;
+   m_impulseTicks      = 12;
+   m_minImpulsePoints  = 35.0;
+   m_maxImpulseMs      = 3000;
    m_dirRatio          = 0.70;
 
-   m_exhRunTicks       = 5;
+   m_exhRunTicks       = 6;
    m_exhDecelMult      = 2.0;
 
    m_emaFast           = 0.0;
    m_emaSlow           = 0.0;
-   m_emaAlphaFast      = 2.0 / (20.0 + 1.0);
-   m_emaAlphaSlow      = 2.0 / (60.0 + 1.0);
+   m_emaAlphaFast      = 2.0 / (30.0 + 1.0);
+   m_emaAlphaSlow      = 2.0 / (100.0 + 1.0);
    m_emaReady          = false;
-   m_emaMinGapPts      = 1.5;
+   m_emaMinGapPts      = 3.0;
    m_breakoutLookback  = 12;
 
    m_frozenRate        = 0.5;
@@ -228,6 +228,10 @@ int CTickEngine::EngineA()
    double avg = sum / (double)(n + 1);
    double cur = m_buf[At(0)].spread;
    if(cur > MathMax(avg, worst) * 1.15 + 1.0) return 0;
+
+   //--- trend filter: only trade with the 30/100 tick EMA slope
+   if(dir > 0 && m_emaFast <= m_emaSlow) return 0;
+   if(dir < 0 && m_emaFast >= m_emaSlow) return 0;
 
    return dir;
 }

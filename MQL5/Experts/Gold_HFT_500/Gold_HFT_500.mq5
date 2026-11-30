@@ -15,19 +15,20 @@
 #include "TickEngine.mqh"
 
 //--- 01 execution
-input int    InpMaxSpreadPoints     = 35;      // Max allowed spread, points
+input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot per 10 USD equity
-input double InpTakeProfitPoints    = 55.0;    // Take profit, points
-input double InpStopLossPoints      = 45.0;    // Stop loss, points
-input double InpTrailingStartPoints = 30.0;    // Trailing starts, points
+input double InpTakeProfitPoints    = 150.0;    // Take profit, points
+input double InpStopLossPoints      = 65.0;    // Stop loss, points
+input double InpTrailingStartPoints = 32.0;    // Trailing starts, points
 input double InpTrailingStepPoints  = 5.0;     // Minimum trailing move, points
 input int    InpMaxConcurrentTrades = 1;       // Open positions cap
-input int    InpCooldownMs          = 500;     // Milliseconds between entries
+input int    InpCooldownMs          = 1000;    // Milliseconds between entries
+input int    InpLossCooldownMs      = 15000;   // Milliseconds after a losing trade
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
 input double InpDailyProfitTarget   = 60.0;    // Daily profit target, account currency
-input double InpMaxDrawdownPct      = 45.0;    // Daily equity drawdown halt, percent
+input double InpMaxDrawdownPct      = 65.0;    // Daily equity drawdown halt, percent
 
 //--- 03 identity
 input ulong  InpMagicNumber         = 500777;  // Magic number
@@ -66,6 +67,39 @@ int CountOurPositions()
       n++;
    }
    return n;
+}
+
+//+------------------------------------------------------------------+
+//| Pacing: a loss pauses entries for InpLossCooldownMs so the EA does |
+//| not re-enter the same chop, a win resumes after InpCooldownMs.     |
+//+------------------------------------------------------------------+
+bool EntryCooldownOk(const datetime now)
+{
+   if(now <= 0) return false;
+   datetime from = now - 3600;
+   if(!HistorySelect(from, now)) return true;
+
+   datetime lastClose = 0;
+   double   lastNet   = 0.0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0) continue;
+      if((ulong)HistoryDealGetInteger(deal, DEAL_MAGIC) != InpMagicNumber) continue;
+      if(HistoryDealGetString(deal, DEAL_SYMBOL) != _Symbol) continue;
+      long entry = HistoryDealGetInteger(deal, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY) continue;
+
+      lastClose = (datetime)HistoryDealGetInteger(deal, DEAL_TIME);
+      lastNet   = HistoryDealGetDouble(deal, DEAL_PROFIT)
+                + HistoryDealGetDouble(deal, DEAL_SWAP)
+                + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      break;
+   }
+   if(lastClose == 0) return true;
+
+   long waitMs = (long)(lastNet < 0.0 ? InpLossCooldownMs : InpCooldownMs);
+   return ((long)(now - lastClose) * 1000 >= waitMs);
 }
 
 //+------------------------------------------------------------------+
@@ -236,6 +270,7 @@ void OnTick()
    if(CountOurPositions() >= InpMaxConcurrentTrades) return;
    long nowMs = g_engine.LastTimeMs();
    if(g_lastEntryMs > 0 && (nowMs - g_lastEntryMs) < (long)InpCooldownMs) return;
+   if(!EntryCooldownOk(now)) return;
 
    //--- 5. signal
    int signal = g_engine.GetTradeSignal();

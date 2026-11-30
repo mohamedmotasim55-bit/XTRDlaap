@@ -14,16 +14,14 @@
 
 #include <Trade/Trade.mqh>
 
-//--- rollover window: 23:45 -> 00:30 server time
+//--- rollover shield: 23:50 -> 00:10 server time
 #define RG_ROLLOVER_FROM_H  23
-#define RG_ROLLOVER_FROM_M  45
-#define RG_ROLLOVER_TO_M    30
-//--- tradable session: 09:00 -> 20:30 server time
-#define RG_SESSION_FROM_M   540
-#define RG_SESSION_TO_M     1230
-//--- weekend window: Friday 23:00 -> Monday 00:30 server time
+#define RG_ROLLOVER_FROM_M  50
+#define RG_ROLLOVER_TO_M    10
+//--- weekend shield: Friday 23:30 -> Monday 00:10 server time
 #define RG_FRIDAY_CLOSE_H   23
-#define RG_MONDAY_OPEN_M    30
+#define RG_FRIDAY_CLOSE_M   30
+#define RG_MONDAY_OPEN_M    10
 //--- trading day boundary
 #define RG_DAY_START_MIN    30
 
@@ -50,7 +48,7 @@ public:
    void              SetSymbol(const string symbol);
 
    //--- 1. spread gate
-   bool              IsSpreadSafe(const int maxSpreadPoints = 35);
+   bool              IsSpreadSafe(const int maxSpreadPoints = 28);
 
    //--- 2. time gate, 24/7 protection
    bool              IsTradingTimeSafe();
@@ -129,7 +127,7 @@ datetime CRiskGuard::TradingDayStart(const datetime t) const
 //+------------------------------------------------------------------+
 //| 1. Spread gate. True only for 0 < spread <= maxSpreadPoints.      |
 //+------------------------------------------------------------------+
-bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 35)
+bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 28)
 {
    if(maxSpreadPoints <= 0) return false;
    MqlTick q;
@@ -142,7 +140,7 @@ bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 35)
 
 //+------------------------------------------------------------------+
 //| 2. Time gate on server time.                                      |
-//|    false during the rollover, the noisy open and the weekend.     |
+//|    Trades 24/5, false only for the rollover and the weekend.      |
 //+------------------------------------------------------------------+
 bool CRiskGuard::IsTradingTimeSafe()
 {
@@ -153,15 +151,12 @@ bool CRiskGuard::IsTradingTimeSafe()
    TimeToStruct(serverNow, dt);
    int minutes = dt.hour * 60 + dt.min;
 
-   //--- daily rollover 23:45 -> 00:30
+   //--- daily rollover 23:50 -> 00:10
    if(minutes >= RG_ROLLOVER_FROM_H * 60 + RG_ROLLOVER_FROM_M) return false;
    if(minutes < RG_ROLLOVER_TO_M) return false;
 
-   //--- only the liquid London/New York window is tradable
-   if(minutes < RG_SESSION_FROM_M || minutes >= RG_SESSION_TO_M) return false;
-
    //--- Friday late close -> Monday open
-   if(dt.day_of_week == 5 && dt.hour >= RG_FRIDAY_CLOSE_H) return false;
+   if(dt.day_of_week == 5 && minutes >= RG_FRIDAY_CLOSE_H * 60 + RG_FRIDAY_CLOSE_M) return false;
    if(dt.day_of_week == 6) return false;
    if(dt.day_of_week == 0) return false;
    if(dt.day_of_week == 1 && minutes < RG_MONDAY_OPEN_M) return false;
@@ -314,7 +309,7 @@ int CRiskGuard::CloseAllPositionsIfUnsafe()
 //+------------------------------------------------------------------+
 CRiskGuard g_riskGuard(_Symbol, 0);
 
-bool   IsSpreadSafe(const int maxSpreadPoints = 35)
+bool   IsSpreadSafe(const int maxSpreadPoints = 28)
 { return g_riskGuard.IsSpreadSafe(maxSpreadPoints); }
 
 bool   IsTradingTimeSafe()
