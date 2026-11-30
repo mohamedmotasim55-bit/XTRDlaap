@@ -147,10 +147,10 @@ jobs:
             'Deposit=10',
             'Currency=USD',
             'Leverage=1:3000',
-            'Report=C:\mt5\Gold_HFT_Report1',
+            'Report=Gold_HFT_Report1',
             'ReplaceReport=1',
             'Visual=0',
-            'ShutdownTerminal=0',
+            'ShutdownTerminal=1',
             '[TesterInputs]',
             "InpMaxSpreadPoints=${{ github.event.inputs.max_spread }}"
           )
@@ -162,6 +162,7 @@ jobs:
         run: |
           $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' -PassThru
           $reportFile = 'C:\mt5\Gold_HFT_Report1.htm'
+          Start-Sleep -Seconds 5
           $deadline = (Get-Date).AddMinutes(30)
           while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 10
@@ -192,6 +193,18 @@ jobs:
           Write-Host '--- report files ---'
           Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1*' -ErrorAction SilentlyContinue |
             Select-Object FullName, Length
+
+      - name: List every produced result file
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($root in @('C:\mt5', (Join-Path $env:APPDATA 'MetaQuotes\Terminal'))) {
+            if (Test-Path $root) {
+              Write-Host "--- $root"
+              Get-ChildItem $root -Recurse -Include '*.htm','*.html','*.xml' -ErrorAction SilentlyContinue |
+                Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+            }
+          }
 
       - name: Analyze report
         shell: pwsh
