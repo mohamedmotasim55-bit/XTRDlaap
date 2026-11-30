@@ -31,6 +31,13 @@ input int    InpTargetDailyWins     = 600;     // Daily winning trades target
 input double InpDailyProfitTarget   = 60.0;    // Daily profit target, account currency
 input double InpMaxDrawdownPct      = 50.0;    // Daily equity drawdown halt, percent
 
+//--- 04 tick engine (optimizable)
+input int    InpImpulsePoints       = 42;      // Impulse displacement, points (20..80)
+input int    InpImpulseMs           = 2500;    // Impulse window, milliseconds (500..4000)
+input int    InpFastEmaTicks        = 30;      // Fast tick EMA period (10..60)
+input int    InpSlowEmaTicks        = 100;     // Slow tick EMA period (50..200)
+input bool   InpReverseOnSignal     = false;   // Fade the micro spike instead of chasing
+
 //--- 03 identity
 input ulong  InpMagicNumber         = 500777;  // Magic number
 input int    InpDeviationPoints     = 10;      // Max slippage, points
@@ -119,6 +126,9 @@ int OnInit()
    g_riskGuard.SetMagic(InpMagicNumber);
    g_engine.SetSymbol(_Symbol);
    g_engine.SetCooldownMs(0);          // the EA owns the entry cooldown
+   g_engine.SetImpulse((double)InpImpulsePoints, InpImpulseMs);
+   g_engine.SetEmaPeriods(InpFastEmaTicks, InpSlowEmaTicks);
+   g_engine.SetReverse(InpReverseOnSignal);
 
    g_dayStart = DayStartOf(TimeTradeServer());
    PrintFormat("Gold_HFT_500 init: symbol=%s point=%.5f spread=%d tp=%.0f sl=%.0f trailStart=%.0f dist=%.0f "
@@ -319,24 +329,13 @@ double OnTester()
    double wins   = TesterStatistics(STAT_PROFIT_TRADES);
    double pf     = TesterStatistics(STAT_PROFIT_FACTOR);
    double dd     = TesterStatistics(STAT_EQUITYDD_PERCENT);
-   double net    = TesterStatistics(STAT_PROFIT);
 
-   if(trades < 100.0) return 0.0;
-   if(dd > 45.0)      return 0.0;
-   if(net <= 0.0)     return 0.0;
+   if(pf <= 1.05 || trades < 500.0)
+      return 0.0;
 
-   double days = 1.0;
-   if(g_firstTick > 0 && g_lastTick > g_firstTick)
-      days = MathMax(1.0, (double)(g_lastTick - g_firstTick) / 86400.0);
-
-   double winsPerDay = wins / days;
-   double density    = MathMin(winsPerDay / 600.0, 1.5);
-   double pfFactor   = (pf >= 1.2 ? MathMin(pf / 1.2, 3.0) : MathMax(pf, 0.0) / 1.2 * 0.5);
-   double ddFactor   = (dd <= 35.0 ? 1.0 : MathMax(0.0, 1.0 - (dd - 35.0) / 10.0 * 0.5));
-
-   double score = net * density * pfFactor * ddFactor;
-
-   PrintFormat("OnTester: trades=%.0f wins=%.0f days=%.2f winsPerDay=%.1f pf=%.3f dd=%.2f net=%.2f score=%.3f",
-               trades, wins, days, winsPerDay, pf, dd, net, score);
+   double score = wins * pf * (1.0 - dd / 100.0);
+   PrintFormat("OnTester: trades=%.0f wins=%.0f pf=%.3f dd=%.2f score=%.3f",
+               trades, wins, pf, dd, score);
    return score;
 }
+

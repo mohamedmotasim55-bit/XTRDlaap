@@ -59,6 +59,7 @@ protected:
    //--- regime
    double   m_frozenRate;
    double   m_activeRate;
+   bool     m_reverse;
 
    int      At(const int back) const { return (m_head - 1 - back + TE_CAPACITY * 2) % TE_CAPACITY; }
    double   Mid(const int back) const
@@ -70,6 +71,14 @@ public:
    void              SetSymbol(const string symbol);
    void              SetCooldownMs(const int ms) { m_cooldownMs = (ms > 0 ? ms : 0); }
    void              SetActiveRate(const double ticksPerSecond) { m_activeRate = ticksPerSecond; }
+   void              SetImpulse(const double points, const int ms)
+                     { m_minImpulsePoints = points; m_maxImpulseMs = ms; }
+   void              SetEmaPeriods(const int fastPeriod, const int slowPeriod)
+                     {
+                        if(fastPeriod >= 2) m_emaAlphaFast = 2.0 / ((double)fastPeriod + 1.0);
+                        if(slowPeriod >= 2) m_emaAlphaSlow = 2.0 / ((double)slowPeriod + 1.0);
+                     }
+   void              SetReverse(const bool on) { m_reverse = on; }
 
    //--- called from OnTick()
    bool              Update();
@@ -121,6 +130,7 @@ CTickEngine::CTickEngine(const string symbol)
 
    m_frozenRate        = 0.5;
    m_activeRate        = 4.0;
+   m_reverse           = false;
 }
 
 void CTickEngine::SetSymbol(const string symbol)
@@ -362,7 +372,11 @@ int CTickEngine::GetTradeSignal()
       if(sig == 0) sig = EngineB();
    }
 
-   if(sig != 0) m_lastSignalMs = nowMs;
+   if(sig != 0)
+   {
+      m_lastSignalMs = nowMs;
+      if(m_reverse) sig = -sig;      // fade the spike instead of chasing it
+   }
    return sig;
 }
 

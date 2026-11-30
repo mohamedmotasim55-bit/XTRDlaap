@@ -1,0 +1,173 @@
+name: task10-opt
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: Hard stop for the optimiser, minutes
+        required: false
+        default: "240"
+
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+  PROJECT_DIR: C:\mt5\MQL5\Experts\Gold_HFT_500
+
+jobs:
+  optimize:
+    runs-on: windows-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore MT5 installation cache
+        id: mt5cache
+        uses: actions/cache@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Install JustMarkets MT5 (silent)
+        if: steps.mt5cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          $p = Start-Process -FilePath $installer -ArgumentList '/auto' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found'; exit 1 }
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $found[0].DirectoryName '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Save MT5 installation cache
+        if: always() && steps.mt5cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Restore downloaded data cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\mt5\bases
+            C:\mt5\Tester
+          key: mt5data-XAUUSD.m-365-v2
+          restore-keys: |
+            mt5data-XAUUSD.m-
+            mt5data-
+
+      - name: Provision MQL5 standard library
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh'
+          if (Test-Path $probe) { Write-Host 'standard library present'; exit 0 }
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $probe); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Deploy project and compile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
+          foreach ($mq5 in Get-ChildItem $env:PROJECT_DIR -Filter '*.mq5') {
+            $log = Join-Path $env:RUNNER_TEMP "$($mq5.BaseName)-compile.log"
+            Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+              -ArgumentList "/portable","/compile:$($mq5.FullName)","/log:$log" -Wait | Out-Null
+            Get-Content $log -Raw | Write-Host
+            $text = Get-Content $log -Raw
+            if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error "compile errors in $($mq5.Name)"; exit 1 }
+            if (-not (Test-Path ([System.IO.Path]::ChangeExtension($mq5.FullName, '.ex5')))) { Write-Error "no ex5 for $($mq5.Name)"; exit 1 }
+          }
+
+      - name: Write optimisation ini
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $ini = @(
+            '[Common]',
+            "Login=$env:MT5_LOGIN",
+            "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER",
+            'KeepPrivate=0',
+            '[Tester]',
+            'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
+            'Symbol=XAUUSD.m',
+            'Period=M1',
+            'Model=4',
+            'ExecutionMode=0',
+            'Optimization=2',
+            'OptimizationCriterion=6',
+            'ForwardMode=0',
+            'FromDate=2026.11.02',
+            'ToDate=2026.11.09',
+            'Deposit=100',
+            'Currency=USD',
+            'Leverage=1:3000',
+            'Report=opt1',
+            'ReplaceReport=1',
+            'Visual=0',
+            'ShutdownTerminal=1',
+            '[TesterInputs]',
+            'InpTakeProfitPoints=60||60||20||200||Y',
+            'InpStopLossPoints=40||40||15||120||Y',
+            'InpTrailingStartPoints=30||30||10||70||Y',
+            'InpTrailingDistancePoints=10||10||5||35||Y',
+            'InpImpulsePoints=25||25||10||75||Y',
+            'InpReverseOnSignal=0||0||1||1||Y'
+          )
+          $iniPath = 'C:\mt5\tester_opt1.ini'
+          $ini | Set-Content -Path $iniPath -Encoding ASCII
+          Get-Content $iniPath | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
+
+      - name: Run genetic optimisation
+        shell: pwsh
+        run: |
+          Remove-Item 'C:\mt5\opt1.xml' -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_opt1.ini' -PassThru
+          $deadline = (Get-Date).AddMinutes([int]${{ github.event.inputs.max_minutes }})
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 30
+            if (Test-Path 'C:\mt5\opt1.xml') { Write-Host 'optimisation xml appeared'; break }
+          }
+          if (-not $p.HasExited) {
+            Write-Host 'closing the terminal so it can flush the optimisation report'
+            try { $p.CloseMainWindow() | Out-Null } catch { }
+            for ($i = 0; $i -lt 60 -and -not $p.HasExited; $i++) { Start-Sleep -Seconds 2 }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "opt1.xml present: $(Test-Path 'C:\mt5\opt1.xml')"
+          Get-ChildItem 'C:\mt5' -Filter 'opt1*' -Recurse -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Collect and parse the optimisation xml
+        if: always()
+        shell: pwsh
+        run: |
+          $xml = Get-ChildItem 'C:\mt5' -Recurse -Filter 'opt1.xml' -ErrorAction SilentlyContinue |
+                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $xml) { Write-Error 'opt1.xml not produced'; exit 1 }
+          Copy-Item $xml.FullName (Join-Path $env:GITHUB_WORKSPACE 'opt1.xml') -Force
+          python tools/parse_opt_xml.py opt1.xml --top 5 | Tee-Object -FilePath 'opt_top5.txt'
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task10-opt
+          path: |
+            opt1.xml
+            opt_top5.txt
+          if-no-files-found: warn
