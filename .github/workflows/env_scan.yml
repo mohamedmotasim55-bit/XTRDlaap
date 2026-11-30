@@ -1,0 +1,59 @@
+name: env-scan
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MT5 (silent)
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'mt5setup.exe'
+          Invoke-WebRequest -Uri 'https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe' -OutFile $installer
+          Start-Process -FilePath $installer -ArgumentList '/auto' -Wait
+          $terminal = 'C:\mt5\terminal64.exe'
+          for ($i = 0; $i -lt 90 -and -not (Test-Path $terminal); $i++) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $terminal)) { Write-Error 'terminal64.exe not found after install'; exit 1 }
+
+      - name: Locate paths and create project folder
+        shell: pwsh
+        run: |
+          $terminal   = 'C:\mt5\terminal64.exe'
+          $metaeditor = 'C:\mt5\metaeditor64.exe'
+          $experts    = 'C:\mt5\MQL5\Experts'
+          $project    = Join-Path $experts 'Gold_HFT_500'
+
+          if (-not (Test-Path $terminal))   { Write-Error "missing $terminal"; exit 1 }
+          if (-not (Test-Path $metaeditor)) { Write-Error "missing $metaeditor"; exit 1 }
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
+
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $project -Force -Recurse
+
+          $lines = @(
+            "TERMINAL=$terminal",
+            "TERMINAL_VERSION=" + (Get-Item $terminal).VersionInfo.FileVersion,
+            "METAEDITOR=$metaeditor",
+            "METAEDITOR_VERSION=" + (Get-Item $metaeditor).VersionInfo.FileVersion,
+            "EXPERTS_DIR=$experts",
+            "PROJECT_DIR=$project",
+            "DATA_DIR=C:\mt5",
+            "",
+            "PROJECT_CONTENTS:"
+          )
+          $lines += (Get-ChildItem $project | ForEach-Object { "  " + $_.Name + " (" + $_.Length + " bytes)" })
+          $lines += ""
+          $lines += "RULES_MD_EXISTS=" + (Test-Path (Join-Path $project 'RULES.md'))
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Set-Content -Path (Join-Path $env:GITHUB_WORKSPACE 'env_paths.txt')
+
+      - name: Upload scan result
+        uses: actions/upload-artifact@v4
+        with:
+          name: env-scan
+          path: env_paths.txt
