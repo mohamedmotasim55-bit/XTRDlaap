@@ -109,7 +109,9 @@ jobs:
           }
           if ($cands.Count -eq 0) { Write-Host 'no XAUUSD folder in bases yet (first run downloads it)' }
           $cands | ForEach-Object { Write-Host "candidate: $_" }
-          $sym = if ($cands.Count -gt 0) { $cands[0] } else { 'XAUUSD.m' }
+          $sym = 'XAUUSD.m'
+          $first = @($cands) | Select-Object -First 1
+          if ($first) { $sym = [string]$first }
           Write-Host "selected symbol: $sym"
           "TEST_SYMBOL=$sym" | Out-File -FilePath $env:GITHUB_ENV -Append
 
