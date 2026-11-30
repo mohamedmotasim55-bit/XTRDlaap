@@ -24,6 +24,8 @@
 #define RG_MONDAY_OPEN_M    10
 //--- trading day boundary
 #define RG_DAY_START_MIN    30
+//--- hourly pacing: at most this many entries per server hour
+#define RG_MAX_TRADES_PER_HOUR 35
 
 //+------------------------------------------------------------------+
 class CRiskGuard
@@ -39,6 +41,10 @@ protected:
    double   m_dayProfit;
    int      m_dayWins;
    bool     m_dayHalted;
+
+   datetime m_hourStart;
+   int      m_hourTrades;
+   int      m_maxTradesPerHour;
 
    datetime  TradingDayStart(const datetime t) const;
 
@@ -71,6 +77,11 @@ public:
    double            DailyStartEquity()  const { return m_dailyStartEquity; }
    bool              DayHalted()         const { return m_dayHalted; }
    void              ResetDay();
+
+   //--- 6. hourly pacing cap
+   bool              HourlyPacingOk();
+   void              RegisterTrade();
+   int               HourTrades()      const { return m_hourTrades; }
 };
 
 //+------------------------------------------------------------------+
@@ -84,6 +95,9 @@ CRiskGuard::CRiskGuard(const string symbol, const ulong magic)
    m_dayProfit        = 0.0;
    m_dayWins          = 0;
    m_dayHalted        = false;
+   m_hourStart        = 0;
+   m_hourTrades       = 0;
+   m_maxTradesPerHour = RG_MAX_TRADES_PER_HOUR;
    m_trade.SetExpertMagicNumber(magic);
    m_trade.SetDeviationInPoints(30);
    m_trade.SetTypeFillingBySymbol(m_symbol);
@@ -282,6 +296,33 @@ bool CRiskGuard::CheckDailyAndEquityGuards(const double dailyTargetProfit,
 }
 
 //+------------------------------------------------------------------+
+//| 6. Hourly pacing. The counter resets at the top of every server    |
+//|    hour so a single noisy hour cannot burn the account.            |
+//+------------------------------------------------------------------+
+bool CRiskGuard::HourlyPacingOk()
+{
+   datetime serverNow = TimeTradeServer();
+   if(serverNow <= 0) serverNow = TimeCurrent();
+
+   MqlDateTime dt;
+   TimeToStruct(serverNow, dt);
+   datetime hourStart = serverNow - (datetime)(dt.min * 60 + dt.sec);
+
+   if(hourStart != m_hourStart)
+   {
+      m_hourStart  = hourStart;
+      m_hourTrades = 0;
+   }
+   return (m_hourTrades < m_maxTradesPerHour);
+}
+
+void CRiskGuard::RegisterTrade()
+{
+   HourlyPacingOk();     // refresh the hour window first
+   m_hourTrades++;
+}
+
+//+------------------------------------------------------------------+
 //| 5. Flat before the unsafe window.                                  |
 //+------------------------------------------------------------------+
 int CRiskGuard::CloseAllPositionsIfUnsafe()
@@ -325,5 +366,11 @@ bool   CheckDailyAndEquityGuards(const double dailyTargetProfit,
 
 int    CloseAllPositionsIfUnsafe()
 { return g_riskGuard.CloseAllPositionsIfUnsafe(); }
+
+bool   HourlyPacingOk()
+{ return g_riskGuard.HourlyPacingOk(); }
+
+void   RegisterTrade()
+{ g_riskGuard.RegisterTrade(); }
 
 #endif // __RISKGUARD_MQH__

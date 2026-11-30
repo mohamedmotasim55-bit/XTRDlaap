@@ -18,17 +18,18 @@
 input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot per 10 USD equity
 input double InpTakeProfitPoints    = 150.0;    // Take profit, points
-input double InpStopLossPoints      = 65.0;    // Stop loss, points
-input double InpTrailingStartPoints = 32.0;    // Trailing starts, points
-input double InpTrailingStepPoints  = 5.0;     // Minimum trailing move, points
+input double InpStopLossPoints      = 45.0;    // Initial stop loss, points
+input double InpTrailingStartPoints = 36.0;    // Trailing starts, points
+input double InpTrailingDistancePoints = 15.0;  // Trailing stop distance behind price, points
+input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
 input int    InpMaxConcurrentTrades = 1;       // Open positions cap
 input int    InpCooldownMs          = 1000;    // Milliseconds between entries
-input int    InpLossCooldownMs      = 15000;   // Milliseconds after a losing trade
+input int    InpLossCooldownMs      = 10000;   // Milliseconds after a losing trade
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
 input double InpDailyProfitTarget   = 60.0;    // Daily profit target, account currency
-input double InpMaxDrawdownPct      = 65.0;    // Daily equity drawdown halt, percent
+input double InpMaxDrawdownPct      = 50.0;    // Daily equity drawdown halt, percent
 
 //--- 03 identity
 input ulong  InpMagicNumber         = 500777;  // Magic number
@@ -120,11 +121,11 @@ int OnInit()
    g_engine.SetCooldownMs(0);          // the EA owns the entry cooldown
 
    g_dayStart = DayStartOf(TimeTradeServer());
-   PrintFormat("Gold_HFT_500 init: symbol=%s point=%.5f spread=%d tp=%.0f sl=%.0f trail=%.0f/%.0f "
-               "slots=%d cooldown=%dms targetWins=%d targetProfit=%.2f maxDD=%.0f%% magic=%I64u",
+   PrintFormat("Gold_HFT_500 init: symbol=%s point=%.5f spread=%d tp=%.0f sl=%.0f trailStart=%.0f dist=%.0f "
+               "slots=%d cooldown=%dms lossCooldown=%dms targetWins=%d targetProfit=%.2f maxDD=%.0f%% magic=%I64u",
                _Symbol, g_point, InpMaxSpreadPoints, InpTakeProfitPoints, InpStopLossPoints,
-               InpTrailingStartPoints, InpTrailingStepPoints, InpMaxConcurrentTrades,
-               InpCooldownMs, InpTargetDailyWins, InpDailyProfitTarget, InpMaxDrawdownPct,
+               InpTrailingStartPoints, InpTrailingDistancePoints, InpMaxConcurrentTrades,
+               InpCooldownMs, InpLossCooldownMs, InpTargetDailyWins, InpDailyProfitTarget, InpMaxDrawdownPct,
                InpMagicNumber);
    PrintFormat("broker stops level=%d points, freeze=%d points",
                (int)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL),
@@ -142,13 +143,15 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 //| Trailing: break-even plus once the spread is covered, then a      |
 //| stop that follows price and only moves forward by a full step.    |
+//+------------------------------------------------------------------+//+------------------------------------------------------------------+
+//| Trailing: once the trade is InpTrailingStartPoints in profit the   |
+//| stop follows InpTrailingDistancePoints behind price, stepping up   |
+//| only when the improvement exceeds InpTrailingStepPoints.           |
 //+------------------------------------------------------------------+
 void ManageTrailing()
 {
    MqlTick q;
    if(!SymbolInfoTick(_Symbol, q)) return;
-
-   double beOffset = (double)(InpMaxSpreadPoints + 2) * g_point;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -169,27 +172,22 @@ void ManageTrailing()
       double target;
       if(isBuy)
       {
-         double be = open + beOffset;
-         target = MathMax(be, q.bid - InpStopLossPoints * g_point);
-         if(sl > 0.0 && target - sl < InpTrailingStepPoints * g_point) continue;
-         if(sl > 0.0 && target <= sl) continue;
-         target = NormalizeDouble(target, g_digits);
+         target = q.bid - InpTrailingDistancePoints * g_point;
+         if(target <= open) continue;                        // never trail under entry
          if(target <= sl) continue;
+         if(sl > 0.0 && target - sl < InpTrailingStepPoints * g_point) continue;
+         target = NormalizeDouble(target, g_digits);
       }
       else
       {
-         double be = open - beOffset;
-         target = MathMin(be, q.ask + InpStopLossPoints * g_point);
-         if(sl > 0.0 && sl - target < InpTrailingStepPoints * g_point) continue;
+         target = q.ask + InpTrailingDistancePoints * g_point;
+         if(target >= open) continue;
          if(sl > 0.0 && target >= sl) continue;
+         if(sl > 0.0 && sl - target < InpTrailingStepPoints * g_point) continue;
          target = NormalizeDouble(target, g_digits);
-         if(target >= sl && sl > 0.0) continue;
       }
 
-      if(!g_trade.PositionModify(ticket, target, tp))
-      {
-         //--- modification can fail on a fast tick; the next tick retries
-      }
+      g_trade.PositionModify(ticket, target, tp);
    }
 }
 
@@ -232,6 +230,7 @@ bool OpenTrade(const int signal)
    if(ok)
    {
       g_entries++;
+      RegisterTrade();
       g_lastEntryMs = g_engine.LastTimeMs();
       PrintFormat("ENTRY %s lot=%.2f price=%.5f sl=%.5f tp=%.5f spread=%.0f rate=%.1f/s wins=%d",
                   (signal > 0 ? "BUY" : "SELL"), lot, price, sl, tp,
@@ -262,6 +261,7 @@ void OnTick()
    if(!IsTradingTimeSafe())     return;
    if(!IsSpreadSafe(InpMaxSpreadPoints)) return;
    if(!CheckDailyAndEquityGuards(InpDailyProfitTarget, InpMaxDrawdownPct, InpTargetDailyWins)) return;
+   if(!HourlyPacingOk()) return;
 
    //--- 3. manage what is open
    ManageTrailing();

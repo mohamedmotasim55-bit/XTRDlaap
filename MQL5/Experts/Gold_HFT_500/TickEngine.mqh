@@ -104,8 +104,8 @@ CTickEngine::CTickEngine(const string symbol)
 
    //--- tuned for XAUUSD.m on a 26-32 point spread feed
    m_impulseTicks      = 12;
-   m_minImpulsePoints  = 35.0;
-   m_maxImpulseMs      = 3000;
+   m_minImpulsePoints  = 42.0;
+   m_maxImpulseMs      = 2500;
    m_dirRatio          = 0.70;
 
    m_exhRunTicks       = 6;
