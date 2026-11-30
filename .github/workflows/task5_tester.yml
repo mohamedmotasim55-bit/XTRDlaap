@@ -1,0 +1,171 @@
+name: task5-tester
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Tester model (0 every tick, 4 real ticks)
+        required: false
+        default: "4"
+      days:
+        description: Calendar days back from today
+        required: false
+        default: "30"
+
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+  PROJECT_DIR: C:\mt5\MQL5\Experts\Gold_HFT_500
+
+jobs:
+  tester:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore MT5 installation cache
+        id: mt5cache
+        uses: actions/cache@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Install JustMarkets MT5 (silent)
+        if: steps.mt5cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          $p = Start-Process -FilePath $installer -ArgumentList '/auto' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found'; exit 1 }
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $found[0].DirectoryName '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Save MT5 installation cache
+        if: always() && steps.mt5cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Provision MQL5 standard library
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh'
+          if (Test-Path $probe) { Write-Host 'standard library present'; exit 0 }
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $probe); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Deploy project and compile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
+          $src = Join-Path $env:PROJECT_DIR 'Gold_HFT_500.mq5'
+          $log = Join-Path $env:RUNNER_TEMP 'compile.log'
+          $p = Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+                -ArgumentList "/portable","/compile:$src","/log:$log" -Wait -PassThru
+          Get-Content $log -Raw | Write-Host
+          $text = Get-Content $log -Raw
+          if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error 'compile errors'; exit 1 }
+          if (-not (Test-Path (Join-Path $env:PROJECT_DIR 'Gold_HFT_500.ex5'))) { Write-Error 'no ex5'; exit 1 }
+
+      - name: Inspect available XAUUSD history
+        shell: pwsh
+        run: |
+          Write-Host '--- bases tree (depth 2) ---'
+          if (Test-Path 'C:\mt5\bases') {
+            Get-ChildItem 'C:\mt5\bases' -Directory | Select-Object -ExpandProperty Name
+            Get-ChildItem 'C:\mt5\bases' -Directory -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+              Select-Object -ExpandProperty FullName | Select-Object -First 20
+          } else { Write-Host 'no bases folder' }
+          Write-Host '--- XAUUSD candidates ---'
+          $cands = @()
+          if (Test-Path 'C:\mt5\bases') {
+            $cands = Get-ChildItem 'C:\mt5\bases' -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Name -like 'XAUUSD*' } | Select-Object -ExpandProperty Name -Unique
+          }
+          if ($cands.Count -eq 0) { Write-Host 'no XAUUSD folder in bases yet (first run downloads it)' }
+          $cands | ForEach-Object { Write-Host "candidate: $_" }
+          $sym = if ($cands.Count -gt 0) { $cands[0] } else { 'XAUUSD.m' }
+          Write-Host "selected symbol: $sym"
+          "TEST_SYMBOL=$sym" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Write tester ini
+        shell: pwsh
+        run: |
+          $to   = Get-Date
+          $from = $to.AddDays(-[int]${{ github.event.inputs.days }})
+          $ini = @(
+            '[Tester]',
+            'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
+            "Symbol=$env:TEST_SYMBOL",
+            'Period=M1',
+            "Model=${{ github.event.inputs.model }}",
+            'ExecutionMode=0',
+            'Optimization=0',
+            "FromDate=$($from.ToString('yyyy.MM.dd'))",
+            "ToDate=$($to.ToString('yyyy.MM.dd'))",
+            'ForwardMode=0',
+            'Deposit=10',
+            'Currency=USD',
+            'Leverage=3000',
+            'Report=Gold_HFT_Report1',
+            'ReplaceReport=1',
+            'ShutdownTerminal=1',
+            "Login=${{ secrets.MT5_LOGIN }}",
+            "Password=${{ secrets.MT5_PASSWORD }}",
+            "Server=${{ secrets.MT5_SERVER }}"
+          )
+          $ini | Set-Content -Path 'C:\mt5\tester_run1.ini' -Encoding ASCII
+          Get-Content 'C:\mt5\tester_run1.ini' | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
+
+      - name: Run tester
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' -Wait -PassThru
+          Write-Host "terminal exit code: $($p.ExitCode)"
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host '--- tester logs ---'
+          if (Test-Path 'C:\mt5\Tester\logs') {
+            Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' | Select-Object Name, Length
+            Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' | ForEach-Object {
+              Write-Host "== $($_.Name)"
+              Get-Content $_.FullName -Tail 40
+            }
+          }
+          Write-Host '--- report files ---'
+          Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1*' -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length
+
+      - name: Analyze report
+        shell: pwsh
+        run: |
+          $rep = Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1.htm' -ErrorAction SilentlyContinue |
+                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $rep) { Write-Error 'report not produced'; exit 1 }
+          Write-Host "report: $($rep.FullName)"
+          Copy-Item $rep.FullName (Join-Path $env:GITHUB_WORKSPACE 'Gold_HFT_Report1.htm') -Force
+          python tools/analyze_report.py 'Gold_HFT_Report1.htm' --json 'Gold_HFT_analysis1.json'
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task5-report
+          path: |
+            Gold_HFT_Report1.htm
+            Gold_HFT_analysis1.json
+            C:\mt5\tester_run1.ini
+          if-no-files-found: warn
