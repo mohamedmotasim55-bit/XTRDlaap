@@ -331,8 +331,10 @@ void ManagePositions()
             double lots = LotsFromMargin();
             if(lots > 0)
             {
-               bool ok = (dir > 0 ? tr.Buy(lots, sym, 0, 0, 0, "PYRAMID")
-                                  : tr.Sell(lots, sym, 0, 0, 0, "PYRAMID"));
+               double slP = PositionGetDouble(POSITION_SL);
+               double tpP = PositionGetDouble(POSITION_TP);
+               bool ok = (dir > 0 ? tr.Buy(lots, sym, 0, slP, tpP, "PYRAMID")
+                                  : tr.Sell(lots, sym, 0, slP, tpP, "PYRAMID"));
                if(ok) { nPyramid++; Log("PYRAMID", "PYRAMID", StringFormat("dir=%d lots=%.2f", dir, lots)); }
             }
          }
