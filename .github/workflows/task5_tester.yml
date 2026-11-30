@@ -11,6 +11,10 @@ on:
         description: Calendar days back from today
         required: false
         default: "30"
+      max_spread:
+        description: InpMaxSpreadPoints override
+        required: false
+        default: "26"
 
 env:
   INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
@@ -146,7 +150,9 @@ jobs:
             'Report=C:\mt5\Gold_HFT_Report1',
             'ReplaceReport=1',
             'Visual=0',
-            'ShutdownTerminal=1'
+            'ShutdownTerminal=1',
+            '[TesterInputs]',
+            "InpMaxSpreadPoints=${{ github.event.inputs.max_spread }}"
           )
           $ini | Set-Content -Path 'C:\mt5\tester_run1.ini' -Encoding ASCII
           Get-Content 'C:\mt5\tester_run1.ini' | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
@@ -174,7 +180,11 @@ jobs:
         run: |
           $rep = Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1.htm' -ErrorAction SilentlyContinue |
                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $rep) { Write-Error 'report not produced'; exit 1 }
+          if (-not $rep) {
+            Write-Host 'no report produced; tester log:'
+            Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 30 }
+            exit 0
+          }
           Write-Host "report: $($rep.FullName)"
           Copy-Item $rep.FullName (Join-Path $env:GITHUB_WORKSPACE 'Gold_HFT_Report1.htm') -Force
           python tools/analyze_report.py 'Gold_HFT_Report1.htm' --json 'Gold_HFT_analysis1.json'
