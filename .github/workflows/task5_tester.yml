@@ -160,16 +160,27 @@ jobs:
       - name: Run tester
         shell: pwsh
         run: |
-          Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' | Out-Null
-          $deadline = (Get-Date).AddMinutes(10)
-          while ((Get-Date) -lt $deadline) {
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' -PassThru
+          $reportFile = 'C:\mt5\Gold_HFT_Report1.htm'
+          $deadline = (Get-Date).AddMinutes(30)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 10
-            $done = Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1.htm' -ErrorAction SilentlyContinue
-            if ($done) { Write-Host "report appeared: $($done[0].FullName)"; break }
-            if (-not (Get-Process terminal64 -ErrorAction SilentlyContinue)) { Write-Host 'terminal exited'; break }
+            if (Test-Path $reportFile) { break }
+            $done = $false
+            Get-ChildItem 'C:\mt5\Tester' -Filter '*.log' -Recurse -ErrorAction SilentlyContinue |
+              ForEach-Object { if (Select-String -Path $_.FullName -Pattern 'automatic testing finished','final balance' -Quiet -ErrorAction SilentlyContinue) { $done = $true } }
+            if ($done) { Write-Host 'tester reported completion'; Start-Sleep -Seconds 12; break }
           }
-          Start-Sleep -Seconds 10
-          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path $reportFile) -and -not $p.HasExited) {
+            Write-Host 'closing terminal so it can flush the report'
+            try { $p.CloseMainWindow() | Out-Null } catch { }
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 2
+              if ((Test-Path $reportFile) -or $p.HasExited) { break }
+            }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "report present: $(Test-Path $reportFile)"
           Write-Host '--- tester logs ---'
           if (Test-Path 'C:\mt5\Tester\logs') {
             Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' | Select-Object Name, Length
