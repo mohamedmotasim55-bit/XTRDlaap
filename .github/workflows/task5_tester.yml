@@ -150,7 +150,7 @@ jobs:
             'Report=C:\mt5\Gold_HFT_Report1',
             'ReplaceReport=1',
             'Visual=0',
-            'ShutdownTerminal=1',
+            'ShutdownTerminal=0',
             '[TesterInputs]',
             "InpMaxSpreadPoints=${{ github.event.inputs.max_spread }}"
           )
@@ -160,8 +160,15 @@ jobs:
       - name: Run tester
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' -Wait -PassThru
-          Write-Host "terminal exit code: $($p.ExitCode)"
+          Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_run1.ini' | Out-Null
+          $deadline = (Get-Date).AddMinutes(10)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 10
+            $done = Get-ChildItem 'C:\mt5' -Recurse -Filter 'Gold_HFT_Report1.htm' -ErrorAction SilentlyContinue
+            if ($done) { Write-Host "report appeared: $($done[0].FullName)"; break }
+            if (-not (Get-Process terminal64 -ErrorAction SilentlyContinue)) { Write-Host 'terminal exited'; break }
+          }
+          Start-Sleep -Seconds 10
           Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host '--- tester logs ---'
           if (Test-Path 'C:\mt5\Tester\logs') {
