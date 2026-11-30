@@ -46,8 +46,11 @@ void OnTick()
    if(sp > g_spreadMax[h]) g_spreadMax[h] = sp;
 }
 
-void OnDeinit(const int reason)
+void WriteCsv(const int reason)
 {
+   static bool written = false;
+   if(written) return;
+   written = true;
    MqlRates r[];
    int n = CopyRates(_Symbol, PERIOD_M1, 0, 60000, r);
 
@@ -66,7 +69,7 @@ void OnDeinit(const int reason)
       barCount[h]++;
    }
 
-   int fh = FileOpen("market_xray.csv", FILE_WRITE | FILE_CSV | FILE_ANSI, ',');
+   int fh = FileOpen("market_xray.csv", FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ',');
    if(fh == INVALID_HANDLE)
    {
       PrintFormat("MarketXray: cannot write csv, error %d", GetLastError());
@@ -97,4 +100,15 @@ void OnDeinit(const int reason)
    }
    FileClose(fh);
    PrintFormat("MarketXray done: %d M1 bars scanned (reason %d)", n, reason);
+}
+
+double OnTester()
+{
+   WriteCsv(99);
+   return 0.0;
+}
+
+void OnDeinit(const int reason)
+{
+   WriteCsv(reason);
 }

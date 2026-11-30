@@ -123,14 +123,16 @@ jobs:
           )
           $iniPath = 'C:\mt5\tester_xray.ini'
           $ini | Set-Content -Path $iniPath -Encoding ASCII
-          Remove-Item 'C:\mt5\MQL5\Files\market_xray.csv' -ErrorAction SilentlyContinue
+          Get-ChildItem 'C:\mt5' -Recurse -Filter 'market_xray.csv' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable',"/config:$iniPath" -Wait -PassThru
           Write-Host "terminal exit code: $($p.ExitCode)"
           Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
-          $csv = 'C:\mt5\MQL5\Files\market_xray.csv'
-          if (-not (Test-Path $csv)) { Write-Error 'market_xray.csv not produced'; exit 1 }
-          Copy-Item $csv (Join-Path $env:GITHUB_WORKSPACE 'market_xray.csv') -Force
-          Get-Content $csv
+          $csv = Get-ChildItem 'C:\mt5' -Recurse -Filter 'market_xray.csv' -ErrorAction SilentlyContinue |
+                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $csv) { Write-Error 'market_xray.csv not produced'; exit 1 }
+          Write-Host "xray csv: $($csv.FullName)"
+          Copy-Item $csv.FullName (Join-Path $env:GITHUB_WORKSPACE 'market_xray.csv') -Force
+          Get-Content $csv.FullName
 
       - name: Hourly table
         shell: pwsh
