@@ -56,6 +56,15 @@ protected:
    double   m_emaMinGapPts;
    int      m_breakoutLookback;
 
+   //--- macro M1 trend filter
+   int      m_hMaFast;
+   int      m_hMaSlow;
+   double   m_macroFast;
+   double   m_macroSlow;
+   double   m_macroOpen;
+   long     m_macroStampMs;
+   bool     m_macroReady;
+
    //--- regime
    double   m_frozenRate;
    double   m_activeRate;
@@ -79,6 +88,13 @@ public:
                         if(slowPeriod >= 2) m_emaAlphaSlow = 2.0 / ((double)slowPeriod + 1.0);
                      }
    void              SetReverse(const bool on) { m_reverse = on; }
+   void              ReleaseIndicators()
+                     {
+                        if(m_hMaFast != INVALID_HANDLE) IndicatorRelease(m_hMaFast);
+                        if(m_hMaSlow != INVALID_HANDLE) IndicatorRelease(m_hMaSlow);
+                        m_hMaFast = INVALID_HANDLE;
+                        m_hMaSlow = INVALID_HANDLE;
+                     }
 
    //--- called from OnTick()
    bool              Update();
@@ -92,6 +108,8 @@ public:
    double            EmaSlow()    const { return m_emaSlow; }
 
    //--- engines
+   bool              RefreshMacro();
+   bool              MacroTrendOk(const int dir);
    int               EngineA();
    int               EngineB();
    int               EngineC();
@@ -112,10 +130,10 @@ CTickEngine::CTickEngine(const string symbol)
    m_cooldownMs      = 300;
 
    //--- tuned for XAUUSD.m on a 26-32 point spread feed
-   m_impulseTicks      = 12;
-   m_minImpulsePoints  = 42.0;
-   m_maxImpulseMs      = 2500;
-   m_dirRatio          = 0.70;
+   m_impulseTicks      = 6;
+   m_minImpulsePoints  = 18.0;
+   m_maxImpulseMs      = 1500;
+   m_dirRatio          = 0.80;
 
    m_exhRunTicks       = 6;
    m_exhDecelMult      = 2.0;
@@ -131,6 +149,14 @@ CTickEngine::CTickEngine(const string symbol)
    m_frozenRate        = 0.5;
    m_activeRate        = 4.0;
    m_reverse           = false;
+
+   m_hMaFast           = INVALID_HANDLE;
+   m_hMaSlow           = INVALID_HANDLE;
+   m_macroFast         = 0.0;
+   m_macroSlow         = 0.0;
+   m_macroOpen         = 0.0;
+   m_macroStampMs      = 0;
+   m_macroReady        = false;
 }
 
 void CTickEngine::SetSymbol(const string symbol)
@@ -178,6 +204,12 @@ bool CTickEngine::Update()
    m_head = (m_head + 1) % TE_CAPACITY;
    if(m_count < TE_CAPACITY) m_count++;
 
+   if(m_macroStampMs == 0 || q.time_msc - m_macroStampMs >= 200)
+   {
+      m_macroStampMs = q.time_msc;
+      RefreshMacro();
+   }
+
    if(!m_emaReady)
    {
       m_emaFast  = mid;
@@ -204,7 +236,47 @@ double CTickEngine::TickRate() const
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: velocity and imbalance.                                  |
+//| M1 macro trend: EMA(9) vs EMA(21) plus the live candle direction.  |
+//| Refreshed at most every 200 ms, which is far below the M1 rate.    |
+//+------------------------------------------------------------------+
+bool CTickEngine::RefreshMacro()
+{
+   if(m_hMaFast == INVALID_HANDLE)
+   {
+      m_hMaFast = iMA(m_symbol, PERIOD_M1, 9, 0, MODE_EMA, PRICE_CLOSE);
+      m_hMaSlow = iMA(m_symbol, PERIOD_M1, 21, 0, MODE_EMA, PRICE_CLOSE);
+      if(m_hMaFast == INVALID_HANDLE || m_hMaSlow == INVALID_HANDLE) return false;
+   }
+
+   double b[];
+   if(CopyBuffer(m_hMaFast, 0, 0, 1, b) != 1) return false;
+   m_macroFast = b[0];
+   if(CopyBuffer(m_hMaSlow, 0, 0, 1, b) != 1) return false;
+   m_macroSlow = b[0];
+
+   MqlRates r[];
+   if(CopyRates(m_symbol, PERIOD_M1, 0, 1, r) != 1) return false;
+   m_macroOpen = r[0].open;
+
+   m_macroReady = (m_macroFast > 0.0 && m_macroSlow > 0.0);
+   return m_macroReady;
+}
+
+bool CTickEngine::MacroTrendOk(const int dir)
+{
+   if(!m_macroReady) return false;
+   double bid = m_buf[At(0)].bid;
+   if(dir > 0) return (m_macroFast > m_macroSlow && bid > m_macroOpen);
+   if(dir < 0) return (m_macroFast < m_macroSlow && bid < m_macroOpen);
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| Engine A: early momentum ignition.                                 |
+//| A short, fast, well aligned displacement confirmed by the M1       |
+//| EMA(9)/EMA(21) slope, so the entry sits at the start of the wave.  |
+//+------------------------------------------------------------------+
+int CTickEngine::EngineA()
 //| Buy when price runs up fast, on aligned ticks, with a stable       |
 //| spread. Mirror image for a sell.                                   |
 //+------------------------------------------------------------------+
@@ -239,9 +311,7 @@ int CTickEngine::EngineA()
    double cur = m_buf[At(0)].spread;
    if(cur > MathMax(avg, worst) * 1.15 + 1.0) return 0;
 
-   //--- trend filter: only trade with the 30/100 tick EMA slope
-   if(dir > 0 && m_emaFast <= m_emaSlow) return 0;
-   if(dir < 0 && m_emaFast >= m_emaSlow) return 0;
+   if(!MacroTrendOk(dir)) return 0;
 
    return dir;
 }

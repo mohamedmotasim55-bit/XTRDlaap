@@ -26,6 +26,8 @@
 #define RG_DAY_START_MIN    30
 //--- hourly pacing: at most this many entries per server hour
 #define RG_MAX_TRADES_PER_HOUR 35
+//--- first minutes of every hour are the hour-boundary chop cluster
+#define RG_HOUR_EDGE_MINUTES 3
 
 //+------------------------------------------------------------------+
 class CRiskGuard
@@ -45,6 +47,9 @@ protected:
    datetime m_hourStart;
    int      m_hourTrades;
    int      m_maxTradesPerHour;
+
+   int      m_consecLosses;
+   datetime m_pauseUntil;
 
    datetime  TradingDayStart(const datetime t) const;
 
@@ -82,6 +87,12 @@ public:
    bool              HourlyPacingOk();
    void              RegisterTrade();
    int               HourTrades()      const { return m_hourTrades; }
+
+   //--- 7. consecutive loss circuit breaker
+   void              OnClosedTrade(const double net, const int pauseSec);
+   bool              LossClusterOk();
+   int               ConsecLosses()    const { return m_consecLosses; }
+   datetime          PauseUntil()      const { return m_pauseUntil; }
 };
 
 //+------------------------------------------------------------------+
@@ -98,6 +109,8 @@ CRiskGuard::CRiskGuard(const string symbol, const ulong magic)
    m_hourStart        = 0;
    m_hourTrades       = 0;
    m_maxTradesPerHour = RG_MAX_TRADES_PER_HOUR;
+   m_consecLosses     = 0;
+   m_pauseUntil       = 0;
    m_trade.SetExpertMagicNumber(magic);
    m_trade.SetDeviationInPoints(30);
    m_trade.SetTypeFillingBySymbol(m_symbol);
@@ -171,6 +184,10 @@ bool CRiskGuard::IsTradingTimeSafe()
 
    //--- Friday late close -> Monday open
    if(dt.day_of_week == 5 && minutes >= RG_FRIDAY_CLOSE_H * 60 + RG_FRIDAY_CLOSE_M) return false;
+
+   //--- the first minutes of a fresh hour hold the chop clusters that
+   //--- the report forensics kept finding, so they are not tradable
+   if(dt.min < RG_HOUR_EDGE_MINUTES) return false;
    if(dt.day_of_week == 6) return false;
    if(dt.day_of_week == 0) return false;
    if(dt.day_of_week == 1 && minutes < RG_MONDAY_OPEN_M) return false;
@@ -323,6 +340,33 @@ void CRiskGuard::RegisterTrade()
 }
 
 //+------------------------------------------------------------------+
+//| 7. Consecutive loss breaker: two losses in a row pause entries.    |
+//+------------------------------------------------------------------+
+void CRiskGuard::OnClosedTrade(const double net, const int pauseSec)
+{
+   if(net < 0.0) m_consecLosses++;
+   else          m_consecLosses = 0;
+
+   if(m_consecLosses >= 2)
+   {
+      datetime serverNow = TimeTradeServer();
+      if(serverNow <= 0) serverNow = TimeCurrent();
+      m_pauseUntil   = serverNow + (datetime)MathMax(0, pauseSec);
+      m_consecLosses = 0;
+      PrintFormat("RiskGuard: loss cluster, entries paused until %s",
+                  TimeToString(m_pauseUntil, TIME_DATE|TIME_MINUTES));
+   }
+}
+
+bool CRiskGuard::LossClusterOk()
+{
+   if(m_pauseUntil == 0) return true;
+   datetime serverNow = TimeTradeServer();
+   if(serverNow <= 0) serverNow = TimeCurrent();
+   return (serverNow >= m_pauseUntil);
+}
+
+//+------------------------------------------------------------------+
 //| 5. Flat before the unsafe window.                                  |
 //+------------------------------------------------------------------+
 int CRiskGuard::CloseAllPositionsIfUnsafe()
@@ -372,5 +416,11 @@ bool   HourlyPacingOk()
 
 void   RegisterTrade()
 { g_riskGuard.RegisterTrade(); }
+
+void   OnClosedTrade(const double net, const int pauseSec)
+{ g_riskGuard.OnClosedTrade(net, pauseSec); }
+
+bool   LossClusterOk()
+{ return g_riskGuard.LossClusterOk(); }
 
 #endif // __RISKGUARD_MQH__

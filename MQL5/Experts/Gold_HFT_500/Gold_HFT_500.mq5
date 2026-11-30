@@ -25,6 +25,8 @@ input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
 input int    InpMaxConcurrentTrades = 1;       // Open positions cap
 input int    InpCooldownMs          = 1000;    // Milliseconds between entries
 input int    InpLossCooldownMs      = 10000;   // Milliseconds after a losing trade
+input int    InpLossClusterPauseSec = 600;     // Pause after two consecutive losses, seconds
+input bool   InpBuyOnly             = false;   // Long side only
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
@@ -145,6 +147,7 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   g_engine.ReleaseIndicators();
    PrintFormat("Gold_HFT_500 stop: reason=%d entries=%d dayWins=%d dayProfit=%.2f equity=%.2f",
                reason, g_entries, g_dayWins, g_riskGuard.DayProfit(),
                AccountInfoDouble(ACCOUNT_EQUITY));
@@ -272,6 +275,7 @@ void OnTick()
    if(!IsSpreadSafe(InpMaxSpreadPoints)) return;
    if(!CheckDailyAndEquityGuards(InpDailyProfitTarget, InpMaxDrawdownPct, InpTargetDailyWins)) return;
    if(!HourlyPacingOk()) return;
+   if(!LossClusterOk()) return;
 
    //--- 3. manage what is open
    ManageTrailing();
@@ -285,6 +289,7 @@ void OnTick()
    //--- 5. signal
    int signal = g_engine.GetTradeSignal();
    if(signal == 0) return;
+   if(InpBuyOnly && signal < 0) return;
 
    OpenTrade(signal);
 }
@@ -318,6 +323,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       g_dayWins  = 0;
    }
    if(net > 0.0) g_dayWins++;
+   OnClosedTrade(net, InpLossClusterPauseSec);
 }
 
 //+------------------------------------------------------------------+
@@ -330,12 +336,12 @@ double OnTester()
    double pf     = TesterStatistics(STAT_PROFIT_FACTOR);
    double dd     = TesterStatistics(STAT_EQUITYDD_PERCENT);
 
-   if(pf <= 1.05 || trades < 500.0)
-      return 0.0;
+   //--- keep the surface continuous so the genetic algorithm always
+   //--- has a direction to climb instead of a plateau of zeros
+   if(trades < 100.0 || pf <= 1.0)
+      return pf * 0.01;
 
-   double score = wins * pf * (1.0 - dd / 100.0);
-   PrintFormat("OnTester: trades=%.0f wins=%.0f pf=%.3f dd=%.2f score=%.3f",
-               trades, wins, pf, dd, score);
-   return score;
+   return wins * MathPow(pf, 2.0) * (1.0 - dd / 100.0);
 }
+
 

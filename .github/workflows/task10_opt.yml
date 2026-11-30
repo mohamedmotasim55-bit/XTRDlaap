@@ -3,6 +3,29 @@ name: task10-opt
 on:
   workflow_dispatch:
     inputs:
+      report_name:
+        description: Report base name (opt1, opt2, ...)
+        required: false
+        default: "opt1"
+      from_date:
+        required: false
+        default: "2026.11.02"
+      to_date:
+        required: false
+        default: "2026.11.09"
+      deposit:
+        required: false
+        default: "100"
+      tester_inputs:
+        description: Multi-line [TesterInputs] optimisation grid
+        required: false
+        default: |
+          InpTakeProfitPoints=60||60||20||200||Y
+          InpStopLossPoints=40||40||15||120||Y
+          InpTrailingStartPoints=30||30||10||70||Y
+          InpTrailingDistancePoints=10||10||5||35||Y
+          InpImpulsePoints=25||25||10||75||Y
+          InpReverseOnSignal=0||0||1||1||Y
       max_minutes:
         description: Hard stop for the optimiser, minutes
         required: false
@@ -95,6 +118,7 @@ jobs:
           MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
           MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
           MT5_SERVER: ${{ secrets.MT5_SERVER }}
+          TESTER_INPUTS: ${{ github.event.inputs.tester_inputs }}
         run: |
           $ini = @(
             '[Common]',
@@ -111,36 +135,33 @@ jobs:
             'Optimization=2',
             'OptimizationCriterion=6',
             'ForwardMode=0',
-            'FromDate=2026.11.02',
-            'ToDate=2026.11.09',
-            'Deposit=100',
+            'FromDate=${{ github.event.inputs.from_date }}',
+            'ToDate=${{ github.event.inputs.to_date }}',
+            'Deposit=${{ github.event.inputs.deposit }}',
             'Currency=USD',
             'Leverage=1:3000',
-            'Report=opt1',
+            'Report=${{ github.event.inputs.report_name }}',
             'ReplaceReport=1',
             'Visual=0',
             'ShutdownTerminal=1',
-            '[TesterInputs]',
-            'InpTakeProfitPoints=60||60||20||200||Y',
-            'InpStopLossPoints=40||40||15||120||Y',
-            'InpTrailingStartPoints=30||30||10||70||Y',
-            'InpTrailingDistancePoints=10||10||5||35||Y',
-            'InpImpulsePoints=25||25||10||75||Y',
-            'InpReverseOnSignal=0||0||1||1||Y'
+            '[TesterInputs]'
           )
-          $iniPath = 'C:\mt5\tester_opt1.ini'
+          $extra = ($env:TESTER_INPUTS -split "`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+          $ini += $extra
+          $iniPath = "C:\mt5\tester_${{ github.event.inputs.report_name }}.ini"
           $ini | Set-Content -Path $iniPath -Encoding ASCII
           Get-Content $iniPath | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
 
       - name: Run genetic optimisation
         shell: pwsh
         run: |
-          Remove-Item 'C:\mt5\opt1.xml' -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\tester_opt1.ini' -PassThru
+          $report = '${{ github.event.inputs.report_name }}'
+          Remove-Item "C:\mt5\$report.xml" -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable',"/config:C:\mt5\tester_$report.ini" -PassThru
           $deadline = (Get-Date).AddMinutes([int]${{ github.event.inputs.max_minutes }})
           while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 30
-            if (Test-Path 'C:\mt5\opt1.xml') { Write-Host 'optimisation xml appeared'; break }
+            if (Test-Path "C:\mt5\$report.xml") { Write-Host 'optimisation xml appeared'; break }
           }
           if (-not $p.HasExited) {
             Write-Host 'closing the terminal so it can flush the optimisation report'
@@ -148,19 +169,20 @@ jobs:
             for ($i = 0; $i -lt 60 -and -not $p.HasExited; $i++) { Start-Sleep -Seconds 2 }
           }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          Write-Host "opt1.xml present: $(Test-Path 'C:\mt5\opt1.xml')"
-          Get-ChildItem 'C:\mt5' -Filter 'opt1*' -Recurse -ErrorAction SilentlyContinue |
+          Write-Host "$report.xml present: $(Test-Path "C:\mt5\$report.xml")"
+          Get-ChildItem 'C:\mt5' -Filter "$report*" -Recurse -ErrorAction SilentlyContinue |
             Select-Object FullName, Length | Format-Table -AutoSize
 
       - name: Collect and parse the optimisation xml
         if: always()
         shell: pwsh
         run: |
-          $xml = Get-ChildItem 'C:\mt5' -Recurse -Filter 'opt1.xml' -ErrorAction SilentlyContinue |
+          $report = '${{ github.event.inputs.report_name }}'
+          $xml = Get-ChildItem 'C:\mt5' -Recurse -Filter "$report.xml" -ErrorAction SilentlyContinue |
                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $xml) { Write-Error 'opt1.xml not produced'; exit 1 }
-          Copy-Item $xml.FullName (Join-Path $env:GITHUB_WORKSPACE 'opt1.xml') -Force
-          python tools/parse_opt_xml.py opt1.xml --top 5 | Tee-Object -FilePath 'opt_top5.txt'
+          if (-not $xml) { Write-Error "$report.xml not produced"; exit 1 }
+          Copy-Item $xml.FullName (Join-Path $env:GITHUB_WORKSPACE "$report.xml") -Force
+          python tools/parse_opt_xml.py "$report.xml" --top 5 | Tee-Object -FilePath 'opt_top5.txt'
 
       - name: Upload artifacts
         if: always()
@@ -168,6 +190,6 @@ jobs:
         with:
           name: task10-opt
           path: |
-            opt1.xml
+            opt*.xml
             opt_top5.txt
           if-no-files-found: warn
