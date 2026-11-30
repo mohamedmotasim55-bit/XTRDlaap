@@ -3,6 +3,10 @@ name: env-scan
 on:
   workflow_dispatch:
 
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+
 jobs:
   scan:
     runs-on: windows-latest
@@ -11,28 +15,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install MT5 (silent)
+      - name: Install JustMarkets MT5 (silent)
         shell: pwsh
         run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'mt5setup.exe'
-          Invoke-WebRequest -Uri 'https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe' -OutFile $installer
-          Start-Process -FilePath $installer -ArgumentList '/auto' -Wait
-          $terminal = 'C:\mt5\terminal64.exe'
-          for ($i = 0; $i -lt 90 -and -not (Test-Path $terminal); $i++) { Start-Sleep -Seconds 2 }
-          if (-not (Test-Path $terminal)) { Write-Error 'terminal64.exe not found after install'; exit 1 }
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          $p = Start-Process -FilePath $installer -ArgumentList '/auto' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
 
-      - name: Locate paths and create project folder
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found after silent install'; exit 1 }
+          $src = $found[0].DirectoryName
+          Write-Host "Detected install directory: $src"
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $src '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Provision MQL5 tree and locate paths
         shell: pwsh
         run: |
-          $terminal   = 'C:\mt5\terminal64.exe'
-          $metaeditor = 'C:\mt5\metaeditor64.exe'
-          $experts    = 'C:\mt5\MQL5\Experts'
+          $terminal   = Join-Path $env:MT5_DIR 'terminal64.exe'
+          $metaeditor = Join-Path $env:MT5_DIR 'metaeditor64.exe'
+          $experts    = Join-Path $env:MT5_DIR 'MQL5\Experts'
           $project    = Join-Path $experts 'Gold_HFT_500'
 
           if (-not (Test-Path $terminal))   { Write-Error "missing $terminal"; exit 1 }
           if (-not (Test-Path $metaeditor)) { Write-Error "missing $metaeditor"; exit 1 }
-          New-Item -ItemType Directory -Force -Path $project | Out-Null
 
+          Start-Process -FilePath $terminal -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path (Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh')); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
           Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $project -Force -Recurse
 
           $lines = @(
@@ -42,7 +61,8 @@ jobs:
             "METAEDITOR_VERSION=" + (Get-Item $metaeditor).VersionInfo.FileVersion,
             "EXPERTS_DIR=$experts",
             "PROJECT_DIR=$project",
-            "DATA_DIR=C:\mt5",
+            "DATA_DIR=$($env:MT5_DIR)",
+            "STANDARD_LIBRARY=" + (Test-Path (Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh')),
             "",
             "PROJECT_CONTENTS:"
           )
