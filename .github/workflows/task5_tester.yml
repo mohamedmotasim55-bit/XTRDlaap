@@ -104,10 +104,19 @@ jobs:
 
       - name: Write tester ini
         shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
         run: |
-          $to   = Get-Date
+          $to   = (Get-Date).Date
           $from = $to.AddDays(-[int]${{ github.event.inputs.days }})
           $ini = @(
+            '[Common]',
+            "Login=$env:MT5_LOGIN",
+            "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER",
+            'KeepPrivate=0',
             '[Tester]',
             'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
             "Symbol=$env:TEST_SYMBOL",
@@ -115,18 +124,16 @@ jobs:
             "Model=${{ github.event.inputs.model }}",
             'ExecutionMode=0',
             'Optimization=0',
+            'ForwardMode=0',
             "FromDate=$($from.ToString('yyyy.MM.dd'))",
             "ToDate=$($to.ToString('yyyy.MM.dd'))",
-            'ForwardMode=0',
             'Deposit=10',
             'Currency=USD',
-            'Leverage=3000',
-            'Report=Gold_HFT_Report1',
+            'Leverage=1:3000',
+            'Report=C:\mt5\Gold_HFT_Report1',
             'ReplaceReport=1',
-            'ShutdownTerminal=1',
-            "Login=${{ secrets.MT5_LOGIN }}",
-            "Password=${{ secrets.MT5_PASSWORD }}",
-            "Server=${{ secrets.MT5_SERVER }}"
+            'Visual=0',
+            'ShutdownTerminal=1'
           )
           $ini | Set-Content -Path 'C:\mt5\tester_run1.ini' -Encoding ASCII
           Get-Content 'C:\mt5\tester_run1.ini' | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
@@ -158,6 +165,7 @@ jobs:
           Write-Host "report: $($rep.FullName)"
           Copy-Item $rep.FullName (Join-Path $env:GITHUB_WORKSPACE 'Gold_HFT_Report1.htm') -Force
           python tools/analyze_report.py 'Gold_HFT_Report1.htm' --json 'Gold_HFT_analysis1.json'
+          Copy-Item 'C:\mt5\tester_run1.ini' (Join-Path $env:GITHUB_WORKSPACE 'tester_run1.ini') -Force
 
       - name: Upload artifacts
         if: always()
@@ -167,5 +175,5 @@ jobs:
           path: |
             Gold_HFT_Report1.htm
             Gold_HFT_analysis1.json
-            C:\mt5\tester_run1.ini
+            tester_run1.ini
           if-no-files-found: warn
