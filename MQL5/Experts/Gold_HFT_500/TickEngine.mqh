@@ -37,9 +37,9 @@ protected:
    long     m_lastSignalMs;
    int      m_cooldownMs;
 
-   //--- engine A
-   int      m_impulseTicks;
-   double   m_minImpulsePoints;
+   //--- engine A: trend aligned pullback
+   int      m_pullbackTicks;
+   double   m_pullbackPoints;
    int      m_maxImpulseMs;
    double   m_dirRatio;
 
@@ -59,8 +59,10 @@ protected:
    //--- macro M1 trend filter
    int      m_hMaFast;
    int      m_hMaSlow;
+   int      m_hRsi;
    double   m_macroFast;
    double   m_macroSlow;
+   double   m_macroRsi;
    double   m_macroOpen;
    long     m_macroStampMs;
    bool     m_macroReady;
@@ -80,8 +82,9 @@ public:
    void              SetSymbol(const string symbol);
    void              SetCooldownMs(const int ms) { m_cooldownMs = (ms > 0 ? ms : 0); }
    void              SetActiveRate(const double ticksPerSecond) { m_activeRate = ticksPerSecond; }
+   void              SetPullback(const double points) { m_pullbackPoints = points; }
    void              SetImpulse(const double points, const int ms)
-                     { m_minImpulsePoints = points; m_maxImpulseMs = ms; }
+                     { m_pullbackPoints = points; m_maxImpulseMs = ms; }
    void              SetEmaPeriods(const int fastPeriod, const int slowPeriod)
                      {
                         if(fastPeriod >= 2) m_emaAlphaFast = 2.0 / ((double)fastPeriod + 1.0);
@@ -92,8 +95,10 @@ public:
                      {
                         if(m_hMaFast != INVALID_HANDLE) IndicatorRelease(m_hMaFast);
                         if(m_hMaSlow != INVALID_HANDLE) IndicatorRelease(m_hMaSlow);
+                        if(m_hRsi    != INVALID_HANDLE) IndicatorRelease(m_hRsi);
                         m_hMaFast = INVALID_HANDLE;
                         m_hMaSlow = INVALID_HANDLE;
+                        m_hRsi    = INVALID_HANDLE;
                      }
 
    //--- called from OnTick()
@@ -130,8 +135,8 @@ CTickEngine::CTickEngine(const string symbol)
    m_cooldownMs      = 300;
 
    //--- tuned for XAUUSD.m on a 26-32 point spread feed
-   m_impulseTicks      = 6;
-   m_minImpulsePoints  = 18.0;
+   m_pullbackTicks     = 8;
+   m_pullbackPoints    = 18.0;
    m_maxImpulseMs      = 1500;
    m_dirRatio          = 0.80;
 
@@ -152,6 +157,8 @@ CTickEngine::CTickEngine(const string symbol)
 
    m_hMaFast           = INVALID_HANDLE;
    m_hMaSlow           = INVALID_HANDLE;
+   m_hRsi              = INVALID_HANDLE;
+   m_macroRsi          = 50.0;
    m_macroFast         = 0.0;
    m_macroSlow         = 0.0;
    m_macroOpen         = 0.0;
@@ -243,9 +250,11 @@ bool CTickEngine::RefreshMacro()
 {
    if(m_hMaFast == INVALID_HANDLE)
    {
-      m_hMaFast = iMA(m_symbol, PERIOD_M1, 9, 0, MODE_EMA, PRICE_CLOSE);
-      m_hMaSlow = iMA(m_symbol, PERIOD_M1, 21, 0, MODE_EMA, PRICE_CLOSE);
-      if(m_hMaFast == INVALID_HANDLE || m_hMaSlow == INVALID_HANDLE) return false;
+      m_hMaFast = iMA(m_symbol, PERIOD_M1, 14, 0, MODE_EMA, PRICE_CLOSE);
+      m_hMaSlow = iMA(m_symbol, PERIOD_M1, 50, 0, MODE_EMA, PRICE_CLOSE);
+      m_hRsi    = iRSI(m_symbol, PERIOD_M1, 7, PRICE_CLOSE);
+      if(m_hMaFast == INVALID_HANDLE || m_hMaSlow == INVALID_HANDLE || m_hRsi == INVALID_HANDLE)
+         return false;
    }
 
    double b[];
@@ -253,6 +262,9 @@ bool CTickEngine::RefreshMacro()
    m_macroFast = b[0];
    if(CopyBuffer(m_hMaSlow, 0, 0, 1, b) != 1) return false;
    m_macroSlow = b[0];
+
+   if(CopyBuffer(m_hRsi, 0, 0, 1, b) != 1) return false;
+   m_macroRsi = b[0];
 
    MqlRates r[];
    if(CopyRates(m_symbol, PERIOD_M1, 0, 1, r) != 1) return false;
@@ -272,31 +284,38 @@ bool CTickEngine::MacroTrendOk(const int dir)
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: early momentum ignition.                                 |
-//| A short, fast, well aligned displacement confirmed by the M1       |
-//| EMA(9)/EMA(21) slope, so the entry sits at the start of the wave.  |
+//| Engine A: trend aligned pullback sniping.                          |
+//| Buy a micro dip inside an M1 uptrend, sell a micro spike inside a  |
+//| downtrend, so the entry sits on the cheap side of the spread.      |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
-   int n = m_impulseTicks;
+   int n = m_pullbackTicks;
    if(m_count < n + 1) return 0;
+   if(!m_macroReady) return 0;
 
-   double dispPts = (Mid(0) - Mid(n)) / m_point;
-   long   elapsed = m_buf[At(0)].time_msc - m_buf[At(n)].time_msc;
-
+   long elapsed = m_buf[At(0)].time_msc - m_buf[At(n)].time_msc;
    if(elapsed <= 0 || elapsed > (long)m_maxImpulseMs) return 0;
-   if(MathAbs(dispPts) < m_minImpulsePoints) return 0;
 
-   int dir  = (dispPts > 0.0 ? 1 : -1);
-   int same = 0;
-   for(int k = 0; k < n; k++)
+   double bid0 = m_buf[At(0)].bid;
+   double hi = -1e18, lo = 1e18;
+   for(int k = 0; k <= n; k++)
    {
-      double step = (Mid(k) - Mid(k + 1)) / m_point;
-      if(step * (double)dir > 0.0) same++;
+      double b = m_buf[At(k)].bid;
+      if(b > hi) hi = b;
+      if(b < lo) lo = b;
    }
-   if((double)same / (double)n < m_dirRatio) return 0;
+   double dipPts   = (hi - bid0) / m_point;    // distance below the recent high
+   double spikePts = (bid0 - lo) / m_point;    // distance above the recent low
 
-   //--- spread must not widen while the impulse is running
+   bool upTrend   = (m_macroFast > m_macroSlow);
+   bool downTrend = (m_macroFast < m_macroSlow);
+
+   //--- bounce confirmation: the newest ticks turn back up
+   bool bounceUp   = (m_buf[At(0)].bid > m_buf[At(1)].bid);
+   bool bounceDown = (m_buf[At(0)].bid < m_buf[At(1)].bid);
+
+   //--- spread must stay stable while the pullback is forming
    double sum = 0.0, worst = 0.0;
    for(int k = 0; k <= n; k++)
    {
@@ -307,9 +326,13 @@ int CTickEngine::EngineA()
    double cur = m_buf[At(0)].spread;
    if(cur > MathMax(avg, worst) * 1.15 + 1.0) return 0;
 
-   if(!MacroTrendOk(dir)) return 0;
+   if(upTrend && m_macroRsi < 45.0 && dipPts >= m_pullbackPoints && bounceUp)
+      return 1;
 
-   return dir;
+   if(downTrend && m_macroRsi > 55.0 && spikePts >= m_pullbackPoints && bounceDown)
+      return -1;
+
+   return 0;
 }
 
 //+------------------------------------------------------------------+
@@ -425,18 +448,7 @@ int CTickEngine::GetTradeSignal()
    long nowMs = m_buf[At(0)].time_msc;
    if(m_lastSignalMs > 0 && (nowMs - m_lastSignalMs) < (long)m_cooldownMs) return 0;
 
-   int sig = 0;
-   if(rate >= m_activeRate)
-   {
-      sig = EngineA();
-      if(sig == 0) sig = EngineC();
-      if(sig == 0) sig = EngineB();
-   }
-   else
-   {
-      sig = EngineC();
-      if(sig == 0) sig = EngineB();
-   }
+   int sig = EngineA();      // trend aligned pullback is the only entry model
 
    if(sig != 0)
    {

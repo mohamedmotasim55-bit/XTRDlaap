@@ -16,7 +16,8 @@
 
 //--- 01 execution
 input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
-input double InpBaseLot             = 0.01;    // Base lot per 10 USD equity
+input double InpBaseLot             = 0.01;    // Base lot (fixed when InpUseFixedLot)
+input bool   InpUseFixedLot         = true;    // Use InpBaseLot instead of equity scaling
 input double InpTakeProfitPoints    = 150.0;    // Take profit, points
 input double InpStopLossPoints      = 45.0;    // Initial stop loss, points
 input double InpTrailingStartPoints = 36.0;    // Trailing starts, points
@@ -25,7 +26,7 @@ input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
 input int    InpMaxConcurrentTrades = 1;       // Open positions cap
 input int    InpCooldownMs          = 1000;    // Milliseconds between entries
 input int    InpLossCooldownMs      = 10000;   // Milliseconds after a losing trade
-input int    InpLossClusterPauseSec = 600;     // Pause after two consecutive losses, seconds
+input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
 
 //--- 02 daily goals
@@ -34,7 +35,7 @@ input double InpDailyProfitTarget   = 60.0;    // Daily profit target, account c
 input double InpMaxDrawdownPct      = 50.0;    // Daily equity drawdown halt, percent
 
 //--- 04 tick engine (optimizable)
-input int    InpImpulsePoints       = 42;      // Impulse displacement, points (20..80)
+input int    InpPullbackPoints      = 18;      // Pullback depth before entry, points (12..30)
 input int    InpImpulseMs           = 2500;    // Impulse window, milliseconds (500..4000)
 input int    InpFastEmaTicks        = 30;      // Fast tick EMA period (10..60)
 input int    InpSlowEmaTicks        = 100;     // Slow tick EMA period (50..200)
@@ -128,7 +129,8 @@ int OnInit()
    g_riskGuard.SetMagic(InpMagicNumber);
    g_engine.SetSymbol(_Symbol);
    g_engine.SetCooldownMs(0);          // the EA owns the entry cooldown
-   g_engine.SetImpulse((double)InpImpulsePoints, InpImpulseMs);
+   g_engine.SetPullback((double)InpPullbackPoints);
+   g_engine.SetImpulse((double)InpPullbackPoints, InpImpulseMs);
    g_engine.SetEmaPeriods(InpFastEmaTicks, InpSlowEmaTicks);
    g_engine.SetReverse(InpReverseOnSignal);
 
@@ -210,7 +212,7 @@ bool OpenTrade(const int signal)
    if(signal != 1 && signal != -1) return false;
    if(CountOurPositions() >= InpMaxConcurrentTrades) return false;
 
-   double lot = CalculateDynamicLot(100.0, InpBaseLot);
+   double lot = (InpUseFixedLot ? InpBaseLot : CalculateDynamicLot(100.0, InpBaseLot));
    if(lot <= 0.0) return false;
 
    MqlTick q;
@@ -336,12 +338,12 @@ double OnTester()
    double pf     = TesterStatistics(STAT_PROFIT_FACTOR);
    double dd     = TesterStatistics(STAT_EQUITYDD_PERCENT);
 
-   //--- keep the surface continuous so the genetic algorithm always
-   //--- has a direction to climb instead of a plateau of zeros
-   if(trades < 100.0 || pf <= 1.0)
+   //--- continuous surface so the GA always has a gradient to climb
+   if(pf <= 1.02 || trades < 300.0)
       return pf * 0.01;
 
-   return wins * MathPow(pf, 2.0) * (1.0 - dd / 100.0);
+   return wins * MathPow(pf, 3.0) * (1.0 - dd / 100.0);
 }
+
 
 
