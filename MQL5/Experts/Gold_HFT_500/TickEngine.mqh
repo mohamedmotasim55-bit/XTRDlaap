@@ -277,10 +277,6 @@ bool CTickEngine::MacroTrendOk(const int dir)
 //| EMA(9)/EMA(21) slope, so the entry sits at the start of the wave.  |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
-//| Buy when price runs up fast, on aligned ticks, with a stable       |
-//| spread. Mirror image for a sell.                                   |
-//+------------------------------------------------------------------+
-int CTickEngine::EngineA()
 {
    int n = m_impulseTicks;
    if(m_count < n + 1) return 0;
