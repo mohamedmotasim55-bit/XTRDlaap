@@ -1,0 +1,114 @@
+name: compile-module
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: File inside MQL5/Experts/Gold_HFT_500 to compile
+        required: true
+        default: CompileCheck.mq5
+
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+  PROJECT_DIR: C:\mt5\MQL5\Experts\Gold_HFT_500
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore MT5 installation cache
+        id: mt5cache
+        uses: actions/cache@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Install JustMarkets MT5 (silent)
+        if: steps.mt5cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          $p = Start-Process -FilePath $installer -ArgumentList '/auto' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found after silent install'; exit 1 }
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $found[0].DirectoryName '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Save MT5 installation cache
+        if: always() && steps.mt5cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Provision MQL5 standard library
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh'
+          if (Test-Path $probe) { Write-Host 'standard library already present'; exit 0 }
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $probe); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path $probe)) { Write-Warning 'standard library missing' }
+
+      - name: Deploy project folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
+          Get-ChildItem $env:PROJECT_DIR | Select-Object Name, Length | Format-Table
+
+      - name: Compile and enforce 0 errors
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:PROJECT_DIR '${{ github.event.inputs.target }}'
+          $log    = Join-Path $env:RUNNER_TEMP 'compile.log'
+          if (-not (Test-Path $target)) { Write-Error "target missing: $target"; exit 1 }
+          $p = Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+                -ArgumentList "/portable","/compile:$target","/log:$log" -Wait -PassThru
+          Write-Host "MetaEditor exit code: $($p.ExitCode) (not authoritative)"
+          if (-not (Test-Path $log)) { Write-Error 'compile log missing'; exit 1 }
+          $text = Get-Content $log -Raw
+          Write-Host "----- compile log -----"
+          Write-Host $text
+          $errs = 0; $warns = 0
+          if ($text -match '(\d+)\s+errors?') { $errs = [int]$Matches[1] }
+          if ($text -match '(\d+)\s+warnings?') { $warns = [int]$Matches[1] }
+          "ERRORS=$errs" | Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE 'compile_result.txt') -Append
+          "WARNINGS=$warns" | Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE 'compile_result.txt') -Append
+          if ($errs -gt 0) { Write-Error "compilation failed with $errs error(s)"; exit 1 }
+          $ex5 = [System.IO.Path]::ChangeExtension($target, '.ex5')
+          if (-not (Test-Path $ex5)) { Write-Error 'no .ex5 produced'; exit 1 }
+          Write-Host "OK: $ex5 produced ($((Get-Item $ex5).Length) bytes)"
+          Copy-Item $log (Join-Path $env:GITHUB_WORKSPACE 'compile.log') -Force
+
+      - name: Remove the probe file after verification
+        if: success()
+        shell: pwsh
+        run: |
+          Remove-Item (Join-Path $env:PROJECT_DIR '${{ github.event.inputs.target }}') -Force -ErrorAction SilentlyContinue
+          Remove-Item ([System.IO.Path]::ChangeExtension((Join-Path $env:PROJECT_DIR '${{ github.event.inputs.target }}'), '.ex5')) -Force -ErrorAction SilentlyContinue
+          Write-Host 'probe removed from the runner'
+
+      - name: Upload compile evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compile-evidence
+          path: |
+            compile_result.txt
+            compile.log
+          if-no-files-found: warn
