@@ -19,6 +19,10 @@ on:
         description: Run number used in ini and report names
         required: false
         default: "1"
+      expert:
+        description: Expert path relative to MQL5/Experts
+        required: false
+        default: "Gold_HFT_500\\Gold_HFT_500.ex5"
 
 env:
   INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
@@ -139,7 +143,7 @@ jobs:
             "Server=$env:MT5_SERVER",
             'KeepPrivate=0',
             '[Tester]',
-            'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
+            'Expert=${{ github.event.inputs.expert }}',
             "Symbol=$env:TEST_SYMBOL",
             'Period=M1',
             "Model=${{ github.event.inputs.model }}",
@@ -154,10 +158,12 @@ jobs:
             "Report=Gold_HFT_Report${{ github.event.inputs.run_tag }}",
             'ReplaceReport=1',
             'Visual=0',
-            'ShutdownTerminal=1',
-            '[TesterInputs]',
-            "InpMaxSpreadPoints=${{ github.event.inputs.max_spread }}"
+            'ShutdownTerminal=1'
           )
+          if ('${{ github.event.inputs.expert }}' -like '*Gold_HFT_500.ex5') {
+            $ini += '[TesterInputs]'
+            $ini += "InpMaxSpreadPoints=${{ github.event.inputs.max_spread }}"
+          }
           $iniPath = 'C:\mt5\tester_run${{ github.event.inputs.run_tag }}.ini'
           $ini | Set-Content -Path $iniPath -Encoding ASCII
           Get-Content $iniPath | ForEach-Object { if ($_ -notmatch 'Password') { Write-Host $_ } }
@@ -227,6 +233,20 @@ jobs:
           python tools/analyze_report.py "Gold_HFT_Report$tag.htm" --json "Gold_HFT_analysis$tag.json"
           Copy-Item "C:\mt5\tester_run$tag.ini" (Join-Path $env:GITHUB_WORKSPACE "tester_run$tag.ini") -Force
 
+      - name: Collect market x-ray csv
+        if: always()
+        shell: pwsh
+        run: |
+          $csv = Get-ChildItem 'C:\mt5' -Recurse -Filter 'market_xray.csv' -ErrorAction SilentlyContinue |
+                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($csv) {
+            Write-Host "xray csv: $($csv.FullName)"
+            Copy-Item $csv.FullName (Join-Path $env:GITHUB_WORKSPACE 'market_xray.csv') -Force
+            python tools/market_xray.py market_xray.csv
+          } else {
+            Write-Host 'no market_xray.csv produced'
+          }
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -236,4 +256,5 @@ jobs:
             Gold_HFT_Report${{ github.event.inputs.run_tag }}.htm
             Gold_HFT_analysis${{ github.event.inputs.run_tag }}.json
             tester_run${{ github.event.inputs.run_tag }}.ini
+            market_xray.csv
           if-no-files-found: warn
