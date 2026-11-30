@@ -58,6 +58,17 @@ jobs:
           path: C:\mt5
           key: mt5-justmarkets-v2
 
+      - name: Restore downloaded data cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\mt5\bases
+            C:\mt5\Tester
+          key: mt5data-XAUUSD.m-365-v2
+          restore-keys: |
+            mt5data-XAUUSD.m-
+            mt5data-
+
       - name: Provision MQL5 standard library
         shell: pwsh
         run: |
