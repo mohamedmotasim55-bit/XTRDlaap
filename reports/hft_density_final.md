@@ -9,7 +9,15 @@ account never dies before the sample is complete.
 | B: TP 600 / SL 150, big tick 6x, cooldown 60 s | 55,918 | 444 | 9,320 | −17.9 | −1.9 | −1,052 USD |
 | **C: TP 400 / SL 120, big tick 8x, cooldown 60 s** | **65,359** | **519** | **10,893** | −14.5 | **+1.5** | **+973 USD** |
 
-Run C is `XTRD_OMIGA_FINAL_HFT.mq5`, the file to attach (run `46404324064`).
+| D: TP 200 / SL 100, 8 slots, cooldown 60 s | 67,559 | 536 | 11,260 | −14.5 | **+1.5** | **+990 USD** |
+| E: TP 400 / SL 120, 8 slots, cooldown 30 s | 68,316 | 542 | 11,386 | −14.6 | +1.4 | +930 USD |
+
+**D is the shipped configuration** in `XTRD_OMIGA_FINAL_HFT.mq5` (runs `46407036786`, `46404324064`).
+Its target is 200 points, which is 2.00 USD at 0.01 lot: the upper end of the 0.50-2.00 range.
+
+A 100 USD account on the standard feed ran the same file and was wiped in 342 trades
+(run `46408592516`, PF 0.65, drawdown 99 %). At a 10-point cost those same 342 trades would have
+made about 5 USD instead of losing 99. The account type decides everything.
 
 ## Why C wins and B loses
 The difference between B and C is not the target or the stop, it is the size of the tick that
