@@ -103,9 +103,9 @@ CTickEngine::CTickEngine(const string symbol)
    m_cooldownMs      = 300;
 
    //--- tuned for XAUUSD.m on a 26-32 point spread feed
-   m_impulseTicks      = 6;
-   m_minImpulsePoints  = 10.0;
-   m_maxImpulseMs      = 2500;
+   m_impulseTicks      = 5;
+   m_minImpulsePoints  = 12.0;
+   m_maxImpulseMs      = 2000;
    m_dirRatio          = 0.70;
 
    m_exhRunTicks       = 5;
@@ -116,7 +116,7 @@ CTickEngine::CTickEngine(const string symbol)
    m_emaAlphaFast      = 2.0 / (20.0 + 1.0);
    m_emaAlphaSlow      = 2.0 / (60.0 + 1.0);
    m_emaReady          = false;
-   m_emaMinGapPts      = 2.0;
+   m_emaMinGapPts      = 1.5;
    m_breakoutLookback  = 12;
 
    m_frozenRate        = 0.5;

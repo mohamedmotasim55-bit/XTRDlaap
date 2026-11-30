@@ -18,8 +18,9 @@
 #define RG_ROLLOVER_FROM_H  23
 #define RG_ROLLOVER_FROM_M  45
 #define RG_ROLLOVER_TO_M    30
-//--- market open is thin and noisy: 00:00 -> 01:30 server time
-#define RG_OPEN_BLOCK_TO_M  90
+//--- tradable session: 09:00 -> 20:30 server time
+#define RG_SESSION_FROM_M   540
+#define RG_SESSION_TO_M     1230
 //--- weekend window: Friday 23:00 -> Monday 00:30 server time
 #define RG_FRIDAY_CLOSE_H   23
 #define RG_MONDAY_OPEN_M    30
@@ -49,7 +50,7 @@ public:
    void              SetSymbol(const string symbol);
 
    //--- 1. spread gate
-   bool              IsSpreadSafe(const int maxSpreadPoints = 32);
+   bool              IsSpreadSafe(const int maxSpreadPoints = 35);
 
    //--- 2. time gate, 24/7 protection
    bool              IsTradingTimeSafe();
@@ -128,7 +129,7 @@ datetime CRiskGuard::TradingDayStart(const datetime t) const
 //+------------------------------------------------------------------+
 //| 1. Spread gate. True only for 0 < spread <= maxSpreadPoints.      |
 //+------------------------------------------------------------------+
-bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 32)
+bool CRiskGuard::IsSpreadSafe(const int maxSpreadPoints = 35)
 {
    if(maxSpreadPoints <= 0) return false;
    MqlTick q;
@@ -156,8 +157,8 @@ bool CRiskGuard::IsTradingTimeSafe()
    if(minutes >= RG_ROLLOVER_FROM_H * 60 + RG_ROLLOVER_FROM_M) return false;
    if(minutes < RG_ROLLOVER_TO_M) return false;
 
-   //--- market open 00:00 -> 01:30: thin book, wide and jumpy spread
-   if(minutes < RG_OPEN_BLOCK_TO_M) return false;
+   //--- only the liquid London/New York window is tradable
+   if(minutes < RG_SESSION_FROM_M || minutes >= RG_SESSION_TO_M) return false;
 
    //--- Friday late close -> Monday open
    if(dt.day_of_week == 5 && dt.hour >= RG_FRIDAY_CLOSE_H) return false;
@@ -313,7 +314,7 @@ int CRiskGuard::CloseAllPositionsIfUnsafe()
 //+------------------------------------------------------------------+
 CRiskGuard g_riskGuard(_Symbol, 0);
 
-bool   IsSpreadSafe(const int maxSpreadPoints = 32)
+bool   IsSpreadSafe(const int maxSpreadPoints = 35)
 { return g_riskGuard.IsSpreadSafe(maxSpreadPoints); }
 
 bool   IsTradingTimeSafe()

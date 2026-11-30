@@ -1,0 +1,145 @@
+name: task7-xray
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Calendar days of history to measure
+        required: false
+        default: "30"
+
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+  PROJECT_DIR: C:\mt5\MQL5\Experts\Gold_HFT_500
+
+jobs:
+  xray:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore MT5 installation cache
+        id: mt5cache
+        uses: actions/cache@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Install JustMarkets MT5 (silent)
+        if: steps.mt5cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          $p = Start-Process -FilePath $installer -ArgumentList '/auto' -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found'; exit 1 }
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $found[0].DirectoryName '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Save MT5 installation cache
+        if: always() && steps.mt5cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Restore downloaded data cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\mt5\bases
+            C:\mt5\Tester
+          key: mt5data-XAUUSD.m-365-v2
+          restore-keys: |
+            mt5data-XAUUSD.m-
+            mt5data-
+
+      - name: Provision MQL5 standard library
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh'
+          if (Test-Path $probe) { Write-Host 'standard library present'; exit 0 }
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $probe); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Deploy and compile the x-ray expert
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
+          $src = Join-Path $env:PROJECT_DIR 'MarketXray.mq5'
+          $log = Join-Path $env:RUNNER_TEMP 'xray-compile.log'
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+            -ArgumentList "/portable","/compile:$src","/log:$log" -Wait | Out-Null
+          Get-Content $log -Raw | Write-Host
+          $text = Get-Content $log -Raw
+          if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error 'compile errors'; exit 1 }
+          if (-not (Test-Path (Join-Path $env:PROJECT_DIR 'MarketXray.ex5'))) { Write-Error 'no ex5'; exit 1 }
+
+      - name: Run the x-ray over the history window
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $to   = (Get-Date).Date
+          $from = $to.AddDays(-[int]${{ github.event.inputs.days }})
+          $ini = @(
+            '[Common]',
+            "Login=$env:MT5_LOGIN",
+            "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER",
+            'KeepPrivate=0',
+            '[Tester]',
+            'Expert=Gold_HFT_500\MarketXray.ex5',
+            'Symbol=XAUUSD.m',
+            'Period=M1',
+            'Model=4',
+            'ExecutionMode=0',
+            'Optimization=0',
+            'ForwardMode=0',
+            "FromDate=$($from.ToString('yyyy.MM.dd'))",
+            "ToDate=$($to.ToString('yyyy.MM.dd'))",
+            'Deposit=10',
+            'Currency=USD',
+            'Leverage=1:3000',
+            'Report=Xray_Report',
+            'ReplaceReport=1',
+            'Visual=0',
+            'ShutdownTerminal=1'
+          )
+          $iniPath = 'C:\mt5\tester_xray.ini'
+          $ini | Set-Content -Path $iniPath -Encoding ASCII
+          Remove-Item 'C:\mt5\MQL5\Files\market_xray.csv' -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable',"/config:$iniPath" -Wait -PassThru
+          Write-Host "terminal exit code: $($p.ExitCode)"
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+          $csv = 'C:\mt5\MQL5\Files\market_xray.csv'
+          if (-not (Test-Path $csv)) { Write-Error 'market_xray.csv not produced'; exit 1 }
+          Copy-Item $csv (Join-Path $env:GITHUB_WORKSPACE 'market_xray.csv') -Force
+          Get-Content $csv
+
+      - name: Hourly table
+        shell: pwsh
+        run: python tools/market_xray.py market_xray.csv
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task7-xray
+          path: market_xray.csv
+          if-no-files-found: warn
