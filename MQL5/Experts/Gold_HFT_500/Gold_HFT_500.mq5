@@ -173,10 +173,13 @@ bool OpenTrade(const int signal)
 
    double price = (signal > 0 ? q.ask : q.bid);
 
-   //--- the broker rejects stops closer than SYMBOL_TRADE_STOPS_LEVEL
+   //--- a stop inside the spread is rejected as 10016 invalid stops, so the
+   //--- distance must clear the current spread plus the broker stops level
    double stopsLevel = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL);
-   double slPts = MathMax(InpStopLossPoints, stopsLevel + 3.0);
-   double tpPts = MathMax(InpTakeProfitPoints, stopsLevel + 3.0);
+   double spreadPts  = (q.ask - q.bid) / g_point;
+   double minDist    = spreadPts + stopsLevel + 5.0;
+   double slPts      = MathMax(InpStopLossPoints, minDist);
+   double tpPts      = MathMax(InpTakeProfitPoints, minDist + 5.0);
 
    double sl, tp;
    if(signal > 0)
