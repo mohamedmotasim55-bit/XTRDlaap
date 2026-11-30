@@ -95,14 +95,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
           Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
-          $src = Join-Path $env:PROJECT_DIR 'Gold_HFT_500.mq5'
-          $log = Join-Path $env:RUNNER_TEMP 'compile.log'
-          $p = Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
-                -ArgumentList "/portable","/compile:$src","/log:$log" -Wait -PassThru
-          Get-Content $log -Raw | Write-Host
-          $text = Get-Content $log -Raw
-          if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error 'compile errors'; exit 1 }
-          if (-not (Test-Path (Join-Path $env:PROJECT_DIR 'Gold_HFT_500.ex5'))) { Write-Error 'no ex5'; exit 1 }
+          foreach ($mq5 in Get-ChildItem $env:PROJECT_DIR -Filter '*.mq5') {
+            $log = Join-Path $env:RUNNER_TEMP "$($mq5.BaseName)-compile.log"
+            Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+              -ArgumentList "/portable","/compile:$($mq5.FullName)","/log:$log" -Wait | Out-Null
+            Get-Content $log -Raw | Write-Host
+            $text = Get-Content $log -Raw
+            if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error "compile errors in $($mq5.Name)"; exit 1 }
+            $ex5 = [System.IO.Path]::ChangeExtension($mq5.FullName, '.ex5')
+            if (-not (Test-Path $ex5)) { Write-Error "no ex5 for $($mq5.Name)"; exit 1 }
+          }
 
       - name: Inspect available XAUUSD history
         shell: pwsh
