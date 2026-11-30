@@ -9,6 +9,13 @@
 #property description "XAUUSD hourly spread and range x-ray (no trading)."
 
 double g_point = 0.0;
+
+int HourOf(const datetime t)
+{
+   MqlDateTime dt;
+   TimeToStruct(t, dt);
+   return dt.hour;
+}
 double g_spreadSum[24];
 long   g_spreadCount[24];
 double g_spreadMax[24];
@@ -30,7 +37,7 @@ void OnTick()
    if(!SymbolInfoTick(_Symbol, q)) return;
    if(q.ask <= 0.0 || q.bid <= 0.0) return;
 
-   int h = TimeHour(TimeCurrent());
+   int h = HourOf(TimeCurrent());
    if(h < 0 || h > 23) return;
 
    double sp = (q.ask - q.bid) / g_point;
@@ -52,7 +59,7 @@ void OnDeinit(const int reason)
 
    for(int i = 0; i < n; i++)
    {
-      int h = TimeHour(r[i].time);
+      int h = HourOf(r[i].time);
       if(h < 0 || h > 23) continue;
       rangeSum[h]     += (r[i].high - r[i].low) / g_point;
       barSpreadSum[h] += (double)r[i].spread;
