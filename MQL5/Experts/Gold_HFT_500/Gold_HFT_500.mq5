@@ -92,6 +92,9 @@ int OnInit()
                InpTrailingStartPoints, InpTrailingStepPoints, InpMaxConcurrentTrades,
                InpCooldownMs, InpTargetDailyWins, InpDailyProfitTarget, InpMaxDrawdownPct,
                InpMagicNumber);
+   PrintFormat("broker stops level=%d points, freeze=%d points",
+               (int)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL),
+               (int)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL));
    return INIT_SUCCEEDED;
 }
 
@@ -169,16 +172,22 @@ bool OpenTrade(const int signal)
    if(!SymbolInfoTick(_Symbol, q)) return false;
 
    double price = (signal > 0 ? q.ask : q.bid);
+
+   //--- the broker rejects stops closer than SYMBOL_TRADE_STOPS_LEVEL
+   double stopsLevel = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double slPts = MathMax(InpStopLossPoints, stopsLevel + 3.0);
+   double tpPts = MathMax(InpTakeProfitPoints, stopsLevel + 3.0);
+
    double sl, tp;
    if(signal > 0)
    {
-      sl = NormalizeDouble(price - InpStopLossPoints * g_point, g_digits);
-      tp = NormalizeDouble(price + InpTakeProfitPoints * g_point, g_digits);
+      sl = NormalizeDouble(price - slPts * g_point, g_digits);
+      tp = NormalizeDouble(price + tpPts * g_point, g_digits);
    }
    else
    {
-      sl = NormalizeDouble(price + InpStopLossPoints * g_point, g_digits);
-      tp = NormalizeDouble(price - InpTakeProfitPoints * g_point, g_digits);
+      sl = NormalizeDouble(price + slPts * g_point, g_digits);
+      tp = NormalizeDouble(price - tpPts * g_point, g_digits);
    }
 
    bool ok = (signal > 0 ? g_trade.Buy(lot, _Symbol, 0.0, sl, tp, "HFT500")
