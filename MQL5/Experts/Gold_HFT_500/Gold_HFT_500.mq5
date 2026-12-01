@@ -18,25 +18,25 @@
 input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot (fixed when InpUseFixedLot)
 input bool   InpUseFixedLot         = true;    // Use InpBaseLot instead of equity scaling
-input double InpTakeProfitPoints    = 70.0;     // Take profit, points
-input double InpStopLossPoints      = 65.0;    // Initial stop loss, points
-input double InpTrailingStartPoints = 0.0;     // Trailing starts, points (0 = off)
-input double InpTrailingDistancePoints = 15.0;  // Trailing stop distance behind price, points
+input double InpTakeProfitPoints    = 300.0;    // Take profit, points
+input double InpStopLossPoints      = 150.0;   // Initial stop loss, points
+input double InpTrailingStartPoints = 120.0;   // Trailing starts, points (0 = off)
+input double InpTrailingDistancePoints = 50.0;  // Trailing stop distance behind price, points
 input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
-input int    InpMaxConcurrentTrades = 5;       // Open positions cap
+input int    InpMaxConcurrentTrades = 8;       // Open positions cap
 input int    InpCooldownMs          = 200;     // Milliseconds between entries
 input int    InpLossCooldownMs      = 1000;    // Milliseconds after a losing trade
 input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
-input int    InpMaxHoldSeconds      = 1800;    // Safety time stop, seconds (0 = off)
+input int    InpMaxHoldSeconds      = 3600;    // Safety time stop, seconds (0 = off)
 input double InpBreakevenTriggerPts = 40.0;    // Profit that arms the breakeven lock, points
 input double InpBreakevenPlusPts    = 6.0;     // Locked profit once armed, points
 input double InpBreakoutOffsetPts   = 5.0;     // Break of the live M1 extreme, points
 input double InpMinBarRangePts      = 120.0;   // Minimum live M1 range, points
 input double InpMinEmaGapPts        = 60.0;    // Minimum EMA14/EMA50 gap, points
-input int    InpMaxPyramidLayers    = 4;       // Extra layers while a wave runs
-input double InpPyramidStartPts     = 20.0;    // Profit that allows the first layer, points
-input double InpPyramidStepPts      = 15.0;    // Profit step between layers, points
+input int    InpMaxPyramidLayers    = 7;       // Extra layers while a wave runs
+input double InpPyramidStartPts     = 50.0;    // Profit that allows the first layer, points
+input double InpPyramidStepPts      = 25.0;    // Profit step between layers, points
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target

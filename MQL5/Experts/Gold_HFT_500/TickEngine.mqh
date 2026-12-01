@@ -58,6 +58,12 @@ protected:
    int      m_barEntries;
    datetime m_lastEntryTime;
 
+   //--- medium wave engine
+   int      m_hE20M5, m_hE20M15;
+   double   m_m5SlopePts, m_m15SlopePts;
+   double   m_m5Hi3, m_m5Lo3;
+   datetime m_lastWaveBar;
+
    //--- engine B
    int      m_exhRunTicks;
    double   m_exhDecelMult;
@@ -105,6 +111,8 @@ public:
                         m_minBarRangePts    = minRangePts;
                         m_minEmaGapPts      = minGapPts;
                      }
+   double            M5Slope() const { return m_m5SlopePts; }
+   double            M15Slope() const { return m_m15SlopePts; }
    void              SetBarEntries(const int maxPerBar, const int cooldownSec)
                      {
                         m_maxEntriesPerBar = (maxPerBar > 0 ? maxPerBar : 1);
@@ -201,6 +209,13 @@ CTickEngine::CTickEngine(const string symbol)
    m_barStamp          = 0;
    m_barEntries        = 0;
    m_lastEntryTime     = 0;
+   m_hE20M5            = INVALID_HANDLE;
+   m_hE20M15           = INVALID_HANDLE;
+   m_m5SlopePts        = 0.0;
+   m_m15SlopePts       = 0.0;
+   m_m5Hi3             = 0.0;
+   m_m5Lo3             = 0.0;
+   m_lastWaveBar       = 0;
    m_macroFast         = 0.0;
    m_macroSlow         = 0.0;
    m_macroOpen         = 0.0;
@@ -323,6 +338,19 @@ bool CTickEngine::RefreshMacro()
    if(CopyRates(m_symbol, PERIOD_M1, 1, 1, r) != 1) return false;
    m_rangePrevM1 = (r[0].high - r[0].low) / m_point;
 
+   double em[4];
+   if(m_hE20M5 != INVALID_HANDLE && CopyBuffer(m_hE20M5, 0, 0, 4, em) >= 4)
+      m_m5SlopePts = (em[0] - em[3]) / m_point;
+   if(m_hE20M15 != INVALID_HANDLE && CopyBuffer(m_hE20M15, 0, 0, 4, em) >= 4)
+      m_m15SlopePts = (em[0] - em[3]) / m_point;
+
+   MqlRates r5[];
+   if(CopyRates(m_symbol, PERIOD_M5, 1, 3, r5) == 3)
+   {
+      m_m5Hi3 = MathMax(r5[0].high, MathMax(r5[1].high, r5[2].high));
+      m_m5Lo3 = MathMin(r5[0].low,  MathMin(r5[1].low,  r5[2].low));
+   }
+
    m_macroReady = (m_macroFast > 0.0 && m_macroSlow > 0.0);
    return m_macroReady;
 }
@@ -337,52 +365,31 @@ bool CTickEngine::MacroTrendOk(const int dir)
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: the strict formulas mined from the tick tape.            |
-//| Every input is live and causal: forming-bar extremes as of the      |
-//| previous tick, the completed previous M1 range, EMA14/50 and RSI7.  |
-//| One entry per M1 bar per formula.                                   |
+//| Engine A: medium wave engine.                                     |
+//| Mined rule: between 20:00 and 23:59, fade a stretched M15 EMA20   |
+//| slope. Rising slope (>= +106 pts over 3 M15 bars) sells the        |
+//| exhaustion, falling slope buys it. One base entry per M5 bar; the  |
+//| pyramiding block multiplies a working wave into several trades.    |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
-   if(!m_macroReady) return 0;
-   if(m_hiM1 <= 0.0 || m_loM1 <= 0.0 || m_prevHiM1 <= 0.0 || m_prevLoM1 <= 0.0) return 0;
+   int hour = TimeHour(TimeCurrent());
+   if(hour < 20) return 0;
+   if(m_m5Hi3 <= 0.0 || m_m5Lo3 <= 0.0) return 0;
 
-   double   ask     = m_buf[At(0)].ask;
-   double   bid     = m_buf[At(0)].bid;
-   double   rangeM1 = m_hiM1 - m_loM1;
-   double   gapPts  = (m_macroFast - m_macroSlow) / m_point;
-   datetime barT    = (datetime)(m_buf[At(0)].time_msc / 1000);
-   barT -= (barT % 60);
+   datetime barM5 = iTime(m_symbol, PERIOD_M5, 0);
+   if(barM5 == 0 || barM5 == m_lastWaveBar) return 0;
 
-   //--- A: 10 point break of the live M1 extreme inside a wide bar
-   if(barT != m_lastBarA && rangeM1 >= 595.0 * m_point)
+   if(m_m15SlopePts >= 106.0)
    {
-      if((ask - m_prevHiM1) / m_point >= 10.0 && gapPts <= -37.6)
-      { m_lastBarA = barT; return 1; }
-      if((m_prevLoM1 - bid) / m_point >= 10.0 && gapPts >= 37.6)
-      { m_lastBarA = barT; return -1; }
+      m_lastWaveBar = barM5;
+      return -1;
    }
-
-   //--- B: price stretched past the bar range in a strong EMA trend
-   if(barT != m_lastBarB && rangeM1 > 0.0)
+   if(m_m15SlopePts <= -106.0)
    {
-      if((ask - m_loM1) / rangeM1 >= 1.244 && gapPts >= 872.0 && m_macroRsi <= 59.0)
-      { m_lastBarB = barT; return 1; }
-      if((m_hiM1 - bid) / rangeM1 >= 1.244 && gapPts <= -872.0 && m_macroRsi >= 41.0)
-      { m_lastBarB = barT; return -1; }
+      m_lastWaveBar = barM5;
+      return 1;
    }
-
-   //--- C: stretched bar breaking the live M5 extreme after a quiet bar
-   if(barT != m_lastBarC && rangeM1 > 0.0)
-   {
-      if((ask - m_loM1) / rangeM1 >= 1.244 && (ask - m_prevHiM5) / m_point >= 599.0
-         && m_rangePrevM1 <= 307.0)
-      { m_lastBarC = barT; return 1; }
-      if((m_hiM1 - bid) / rangeM1 >= 1.244 && (m_prevLoM5 - bid) / m_point >= 599.0
-         && m_rangePrevM1 <= 307.0)
-      { m_lastBarC = barT; return -1; }
-   }
-
    return 0;
 }
 
