@@ -19,21 +19,24 @@ input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot (fixed when InpUseFixedLot)
 input bool   InpUseFixedLot         = true;    // Use InpBaseLot instead of equity scaling
 input double InpTakeProfitPoints    = 70.0;     // Take profit, points
-input double InpStopLossPoints      = 35.0;    // Initial stop loss, points
+input double InpStopLossPoints      = 65.0;    // Initial stop loss, points
 input double InpTrailingStartPoints = 0.0;     // Trailing starts, points (0 = off)
 input double InpTrailingDistancePoints = 15.0;  // Trailing stop distance behind price, points
 input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
-input int    InpMaxConcurrentTrades = 3;       // Open positions cap
+input int    InpMaxConcurrentTrades = 5;       // Open positions cap
 input int    InpCooldownMs          = 200;     // Milliseconds between entries
 input int    InpLossCooldownMs      = 1000;    // Milliseconds after a losing trade
 input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
-input int    InpMaxHoldSeconds      = 900;     // Safety time stop, seconds (0 = off)
-input double InpBreakevenTriggerPts = 35.0;    // Profit that arms the breakeven lock, points
-input double InpBreakevenPlusPts    = 5.0;     // Locked profit once armed, points
+input int    InpMaxHoldSeconds      = 1800;    // Safety time stop, seconds (0 = off)
+input double InpBreakevenTriggerPts = 40.0;    // Profit that arms the breakeven lock, points
+input double InpBreakevenPlusPts    = 6.0;     // Locked profit once armed, points
 input double InpBreakoutOffsetPts   = 5.0;     // Break of the live M1 extreme, points
 input double InpMinBarRangePts      = 120.0;   // Minimum live M1 range, points
 input double InpMinEmaGapPts        = 60.0;    // Minimum EMA14/EMA50 gap, points
+input int    InpMaxPyramidLayers    = 4;       // Extra layers while a wave runs
+input double InpPyramidStartPts     = 20.0;    // Profit that allows the first layer, points
+input double InpPyramidStepPts      = 15.0;    // Profit step between layers, points
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
@@ -216,6 +219,53 @@ void ManageTrailing()
    }
 }
 
+bool OpenTrade(const int signal);
+
+//+------------------------------------------------------------------+
+//| Wave pyramiding: while a formula trade runs in profit, add layers  |
+//| of the same size every InpPyramidStepPts, up to the layer cap.     |
+//+------------------------------------------------------------------+
+void ManagePyramiding()
+{
+   if(InpMaxPyramidLayers <= 0) return;
+   if(CountOurPositions() >= InpMaxConcurrentTrades) return;
+
+   MqlTick q;
+   if(!SymbolInfoTick(_Symbol, q)) return;
+
+   int    buys = 0, sells = 0;
+   double bestBuy = -1e9, bestSell = -1e9;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+
+      bool   isBuy = ((int)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      double open  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double pts   = (isBuy ? (q.bid - open) : (open - q.ask)) / g_point;
+      if(isBuy) { buys++;  if(pts > bestBuy)  bestBuy = pts; }
+      else      { sells++; if(pts > bestSell) bestSell = pts; }
+   }
+
+   if(buys > 0 && buys < 1 + InpMaxPyramidLayers &&
+      bestBuy >= InpPyramidStartPts + InpPyramidStepPts * (buys - 1))
+   {
+      if(OpenTrade(1))
+         PrintFormat("PYRAMID buy layer=%d bestProfit=%.1f", buys, bestBuy);
+      return;
+   }
+
+   if(sells > 0 && sells < 1 + InpMaxPyramidLayers &&
+      bestSell >= InpPyramidStartPts + InpPyramidStepPts * (sells - 1))
+   {
+      if(OpenTrade(-1))
+         PrintFormat("PYRAMID sell layer=%d bestProfit=%.1f", sells, bestSell);
+   }
+}
+
 //+------------------------------------------------------------------+
 //| Breakeven lock: once a trade is InpBreakevenTriggerPts in profit   |
 //| the stop moves to entry + InpBreakevenPlusPts, so the run to the    |
@@ -361,6 +411,7 @@ void OnTick()
    //--- 3. manage what is open
    ManageBreakeven();
    ManageTrailing();
+   ManagePyramiding();
 
    //--- 4. capacity and pacing
    if(CountOurPositions() >= InpMaxConcurrentTrades) return;

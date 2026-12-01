@@ -337,46 +337,53 @@ bool CTickEngine::MacroTrendOk(const int dir)
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: high-frequency causal bar expansion.                     |
-//| Trade a fresh break of the live M1 extreme in the direction of the |
-//| EMA14/EMA50 micro trend, while the forming bar is already active.  |
-//| Two entries per M1 bar at most, spaced by the bar cooldown.        |
+//| Engine A: the strict formulas mined from the tick tape.            |
+//| Every input is live and causal: forming-bar extremes as of the      |
+//| previous tick, the completed previous M1 range, EMA14/50 and RSI7.  |
+//| One entry per M1 bar per formula.                                   |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
    if(!m_macroReady) return 0;
-   if(m_prevHiM1 <= 0.0 || m_prevLoM1 <= 0.0 || m_hiM1 <= 0.0 || m_loM1 <= 0.0) return 0;
+   if(m_hiM1 <= 0.0 || m_loM1 <= 0.0 || m_prevHiM1 <= 0.0 || m_prevLoM1 <= 0.0) return 0;
 
-   double rangePts = (m_hiM1 - m_loM1) / m_point;
-   if(rangePts < m_minBarRangePts) return 0;
+   double   ask     = m_buf[At(0)].ask;
+   double   bid     = m_buf[At(0)].bid;
+   double   rangeM1 = m_hiM1 - m_loM1;
+   double   gapPts  = (m_macroFast - m_macroSlow) / m_point;
+   datetime barT    = (datetime)(m_buf[At(0)].time_msc / 1000);
+   barT -= (barT % 60);
 
-   double gapPts = (m_macroFast - m_macroSlow) / m_point;
-   if(MathAbs(gapPts) < m_minEmaGapPts) return 0;
-
-   datetime nowSec = (datetime)(m_buf[At(0)].time_msc / 1000);
-   datetime barT   = nowSec - (nowSec % 60);
-   if(barT != m_barStamp)
+   //--- A: 10 point break of the live M1 extreme inside a wide bar
+   if(barT != m_lastBarA && rangeM1 >= 595.0 * m_point)
    {
-      m_barStamp   = barT;
-      m_barEntries = 0;
+      if((ask - m_prevHiM1) / m_point >= 10.0 && gapPts <= -37.6)
+      { m_lastBarA = barT; return 1; }
+      if((m_prevLoM1 - bid) / m_point >= 10.0 && gapPts >= 37.6)
+      { m_lastBarA = barT; return -1; }
    }
-   if(m_barEntries >= m_maxEntriesPerBar) return 0;
-   if(m_lastEntryTime > 0 && (nowSec - m_lastEntryTime) < (long)m_barCooldownSec) return 0;
 
-   double ask = m_buf[At(0)].ask;
-   double bid = m_buf[At(0)].bid;
-   int sig = 0;
+   //--- B: price stretched past the bar range in a strong EMA trend
+   if(barT != m_lastBarB && rangeM1 > 0.0)
+   {
+      if((ask - m_loM1) / rangeM1 >= 1.244 && gapPts >= 872.0 && m_macroRsi <= 59.0)
+      { m_lastBarB = barT; return 1; }
+      if((m_hiM1 - bid) / rangeM1 >= 1.244 && gapPts <= -872.0 && m_macroRsi >= 41.0)
+      { m_lastBarB = barT; return -1; }
+   }
 
-   if(gapPts > 0.0 && (ask - m_prevHiM1) / m_point >= m_breakoutOffsetPts)
-      sig = 1;
-   else if(gapPts < 0.0 && (m_prevLoM1 - bid) / m_point >= m_breakoutOffsetPts)
-      sig = -1;
+   //--- C: stretched bar breaking the live M5 extreme after a quiet bar
+   if(barT != m_lastBarC && rangeM1 > 0.0)
+   {
+      if((ask - m_loM1) / rangeM1 >= 1.244 && (ask - m_prevHiM5) / m_point >= 599.0
+         && m_rangePrevM1 <= 307.0)
+      { m_lastBarC = barT; return 1; }
+      if((m_hiM1 - bid) / rangeM1 >= 1.244 && (m_prevLoM5 - bid) / m_point >= 599.0
+         && m_rangePrevM1 <= 307.0)
+      { m_lastBarC = barT; return -1; }
+   }
 
-   if(sig == 0) return 0;
-
-   m_barEntries++;
-   m_lastEntryTime = nowSec;
-   return sig;
+   return 0;
 }
 
 //+------------------------------------------------------------------+
