@@ -28,7 +28,12 @@ input int    InpCooldownMs          = 200;     // Milliseconds between entries
 input int    InpLossCooldownMs      = 1000;    // Milliseconds after a losing trade
 input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
-input int    InpMaxHoldSeconds      = 30;      // Time stop, seconds (0 = off)
+input int    InpMaxHoldSeconds      = 900;     // Safety time stop, seconds (0 = off)
+input double InpBreakevenTriggerPts = 35.0;    // Profit that arms the breakeven lock, points
+input double InpBreakevenPlusPts    = 5.0;     // Locked profit once armed, points
+input double InpBreakoutOffsetPts   = 5.0;     // Break of the live M1 extreme, points
+input double InpMinBarRangePts      = 120.0;   // Minimum live M1 range, points
+input double InpMinEmaGapPts        = 60.0;    // Minimum EMA14/EMA50 gap, points
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
@@ -132,6 +137,8 @@ int OnInit()
    g_engine.SetCooldownMs(0);          // the EA owns the entry cooldown
    g_engine.SetPullback((double)InpPullbackPoints);
    g_engine.SetImpulse((double)InpPullbackPoints, InpImpulseMs);
+   g_engine.SetBarEngine(InpBreakoutOffsetPts, InpMinBarRangePts, InpMinEmaGapPts);
+   g_engine.SetBarEntries(2, 10);
    g_engine.SetEmaPeriods(InpFastEmaTicks, InpSlowEmaTicks);
    g_engine.SetReverse(InpReverseOnSignal);
 
@@ -205,6 +212,48 @@ void ManageTrailing()
          target = NormalizeDouble(target, g_digits);
       }
 
+      g_trade.PositionModify(ticket, target, tp);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Breakeven lock: once a trade is InpBreakevenTriggerPts in profit   |
+//| the stop moves to entry + InpBreakevenPlusPts, so the run to the    |
+//| 70 point target can no longer turn into a loss.                     |
+//+------------------------------------------------------------------+
+void ManageBreakeven()
+{
+   if(InpBreakevenTriggerPts <= 0.0) return;
+
+   MqlTick q;
+   if(!SymbolInfoTick(_Symbol, q)) return;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+
+      int    type  = (int)PositionGetInteger(POSITION_TYPE);
+      double open  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl    = PositionGetDouble(POSITION_SL);
+      double tp    = PositionGetDouble(POSITION_TP);
+      bool   isBuy = (type == POSITION_TYPE_BUY);
+      double profitPts = (isBuy ? (q.bid - open) : (open - q.ask)) / g_point;
+
+      if(profitPts < InpBreakevenTriggerPts) continue;
+
+      double target = NormalizeDouble(isBuy ? open + InpBreakevenPlusPts * g_point
+                                            : open - InpBreakevenPlusPts * g_point, g_digits);
+      if(isBuy)
+      {
+         if(sl >= target) continue;
+      }
+      else
+      {
+         if(sl > 0.0 && sl <= target) continue;
+      }
       g_trade.PositionModify(ticket, target, tp);
    }
 }
@@ -310,6 +359,7 @@ void OnTick()
    if(!LossClusterOk()) return;
 
    //--- 3. manage what is open
+   ManageBreakeven();
    ManageTrailing();
 
    //--- 4. capacity and pacing
