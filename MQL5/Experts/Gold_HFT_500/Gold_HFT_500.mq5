@@ -18,25 +18,25 @@
 input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot (fixed when InpUseFixedLot)
 input bool   InpUseFixedLot         = true;    // Use InpBaseLot instead of equity scaling
-input double InpTakeProfitPoints    = 300.0;    // Take profit, points
-input double InpStopLossPoints      = 150.0;   // Initial stop loss, points
-input double InpTrailingStartPoints = 120.0;   // Trailing starts, points (0 = off)
+input double InpTakeProfitPoints    = 320.0;    // Take profit, points
+input double InpStopLossPoints      = 160.0;   // Initial stop loss, points
+input double InpTrailingStartPoints = 130.0;   // Trailing starts, points (0 = off)
 input double InpTrailingDistancePoints = 50.0;  // Trailing stop distance behind price, points
 input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
-input int    InpMaxConcurrentTrades = 8;       // Open positions cap
+input int    InpMaxConcurrentTrades = 6;       // Open positions cap
 input int    InpCooldownMs          = 200;     // Milliseconds between entries
 input int    InpLossCooldownMs      = 1000;    // Milliseconds after a losing trade
 input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
 input int    InpMaxHoldSeconds      = 3600;    // Safety time stop, seconds (0 = off)
-input double InpBreakevenTriggerPts = 40.0;    // Profit that arms the breakeven lock, points
-input double InpBreakevenPlusPts    = 6.0;     // Locked profit once armed, points
+input double InpBreakevenTriggerPts = 60.0;    // Profit that arms the breakeven lock, points
+input double InpBreakevenPlusPts    = 15.0;    // Locked profit once armed, points
 input double InpBreakoutOffsetPts   = 5.0;     // Break of the live M1 extreme, points
 input double InpMinBarRangePts      = 120.0;   // Minimum live M1 range, points
 input double InpMinEmaGapPts        = 60.0;    // Minimum EMA14/EMA50 gap, points
-input int    InpMaxPyramidLayers    = 7;       // Extra layers while a wave runs
-input double InpPyramidStartPts     = 50.0;    // Profit that allows the first layer, points
-input double InpPyramidStepPts      = 25.0;    // Profit step between layers, points
+input int    InpMaxPyramidLayers    = 5;       // Extra layers while a wave runs
+input double InpPyramidStartPts     = 60.0;    // Profit that allows the first layer, points
+input double InpPyramidStepPts      = 30.0;    // Profit step between layers, points
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
@@ -55,6 +55,22 @@ input ulong  InpMagicNumber         = 500777;  // Magic number
 input int    InpDeviationPoints     = 10;      // Max slippage, points
 
 //--- globals
+#define STRAT_COUNT 3
+
+ulong      g_magic[STRAT_COUNT];
+int        g_stratEntries[STRAT_COUNT];
+int        g_stratWins[STRAT_COUNT];
+double     g_stratNet[STRAT_COUNT];
+
+int StratIndex(const ulong magic)
+{
+   for(int i = 0; i < STRAT_COUNT; i++)
+      if(magic == g_magic[i]) return i;
+   return -1;
+}
+
+bool IsOurMagic(const ulong magic) { return StratIndex(magic) >= 0; }
+
 CTrade     g_trade;
 CTickEngine g_engine(_Symbol);
 
@@ -83,7 +99,7 @@ int CountOurPositions()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
       n++;
    }
    return n;
@@ -129,7 +145,14 @@ int OnInit()
    g_digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
    if(g_point <= 0.0) return INIT_FAILED;
 
-   g_trade.SetExpertMagicNumber(InpMagicNumber);
+   for(int i = 0; i < STRAT_COUNT; i++)
+   {
+      g_magic[i]        = InpMagicNumber + (ulong)i;
+      g_stratEntries[i] = 0;
+      g_stratWins[i]    = 0;
+      g_stratNet[i]     = 0.0;
+   }
+   g_trade.SetExpertMagicNumber(g_magic[0]);
    g_trade.SetDeviationInPoints(InpDeviationPoints);
    g_trade.SetTypeFillingBySymbol(_Symbol);
    g_trade.SetAsyncMode(false);
@@ -161,6 +184,9 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    g_engine.ReleaseIndicators();
+   for(int i = 0; i < STRAT_COUNT; i++)
+      PrintFormat("STRAT_STATS S%d entries=%d wins=%d net=%.2f",
+                  i + 1, g_stratEntries[i], g_stratWins[i], g_stratNet[i]);
    PrintFormat("Gold_HFT_500 stop: reason=%d entries=%d dayWins=%d dayProfit=%.2f equity=%.2f",
                reason, g_entries, g_dayWins, g_riskGuard.DayProfit(),
                AccountInfoDouble(ACCOUNT_EQUITY));
@@ -186,7 +212,7 @@ void ManageTrailing()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
 
       int    type  = (int)PositionGetInteger(POSITION_TYPE);
       double open  = PositionGetDouble(POSITION_PRICE_OPEN);
@@ -241,7 +267,7 @@ void ManagePyramiding()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
 
       bool   isBuy = ((int)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double open  = PositionGetDouble(POSITION_PRICE_OPEN);
@@ -283,7 +309,7 @@ void ManageBreakeven()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
 
       int    type  = (int)PositionGetInteger(POSITION_TYPE);
       double open  = PositionGetDouble(POSITION_PRICE_OPEN);
@@ -322,7 +348,7 @@ void CloseStalePositions()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!IsOurMagic((ulong)PositionGetInteger(POSITION_MAGIC))) continue;
 
       datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
       if(now - opened < (long)InpMaxHoldSeconds) continue;
@@ -366,11 +392,17 @@ bool OpenTrade(const int signal)
       tp = NormalizeDouble(price - tpPts * g_point, g_digits);
    }
 
-   bool ok = (signal > 0 ? g_trade.Buy(lot, _Symbol, 0.0, sl, tp, "HFT500")
-                         : g_trade.Sell(lot, _Symbol, 0.0, sl, tp, "HFT500"));
+   int    strat = g_engine.LastStrategy();
+   if(strat < 1 || strat > STRAT_COUNT) strat = 1;
+   g_trade.SetExpertMagicNumber(g_magic[strat - 1]);
+   string tag = "S" + IntegerToString(strat);
+
+   bool ok = (signal > 0 ? g_trade.Buy(lot, _Symbol, 0.0, sl, tp, tag)
+                         : g_trade.Sell(lot, _Symbol, 0.0, sl, tp, tag));
    if(ok)
    {
       g_entries++;
+      g_stratEntries[strat - 1]++;
       RegisterTrade();
       g_lastEntryMs = g_engine.LastTimeMs();
       PrintFormat("ENTRY %s lot=%.2f price=%.5f sl=%.5f tp=%.5f spread=%.0f rate=%.1f/s wins=%d",
@@ -438,7 +470,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
    ulong deal = trans.deal;
    if(deal == 0 || !HistoryDealSelect(deal)) return;
 
-   if((ulong)HistoryDealGetInteger(deal, DEAL_MAGIC) != InpMagicNumber) return;
+   int sidx = StratIndex((ulong)HistoryDealGetInteger(deal, DEAL_MAGIC));
+   if(sidx < 0) return;
    if(HistoryDealGetString(deal, DEAL_SYMBOL) != _Symbol) return;
 
    long entry = HistoryDealGetInteger(deal, DEAL_ENTRY);
@@ -456,6 +489,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       g_dayWins  = 0;
    }
    if(net > 0.0) g_dayWins++;
+   g_stratNet[sidx] += net;
+   if(net > 0.0) g_stratWins[sidx]++;
    OnClosedTrade(net, InpLossClusterPauseSec);
 }
 

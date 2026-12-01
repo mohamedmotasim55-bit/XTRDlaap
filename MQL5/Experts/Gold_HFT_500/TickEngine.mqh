@@ -59,10 +59,15 @@ protected:
    datetime m_lastEntryTime;
 
    //--- medium wave engine
-   int      m_hE20M5, m_hE20M15;
-   double   m_m5SlopePts, m_m15SlopePts;
+   int      m_hE20M5, m_hE50M5, m_hE20M15, m_hBandsM5, m_hRsiM5;
+   double   m_m5SlopePts, m_m15SlopePts, m_m5GapPts;
    double   m_m5Hi3, m_m5Lo3;
-   datetime m_lastWaveBar;
+   double   m_bbUp, m_bbLo, m_rsiM5;
+   double   m_m15Hi12, m_m15Lo12;
+   double   m_curM15Hi, m_curM15Lo;
+   datetime m_curM15Bar;
+   datetime m_lastS1, m_lastS2, m_lastS3;
+   int      m_lastStrat;
 
    //--- engine B
    int      m_exhRunTicks;
@@ -113,6 +118,7 @@ public:
                      }
    double            M5Slope() const { return m_m5SlopePts; }
    double            M15Slope() const { return m_m15SlopePts; }
+   int               LastStrategy() const { return m_lastStrat; }
    void              SetBarEntries(const int maxPerBar, const int cooldownSec)
                      {
                         m_maxEntriesPerBar = (maxPerBar > 0 ? maxPerBar : 1);
@@ -154,6 +160,8 @@ public:
    int               EngineB();
    int               EngineC();
    int               GetTradeSignal();
+   int               EngineS2();
+   int               EngineS3();
 
    static string     SignalName(const int signal)
                      { return (signal > 0 ? "BUY" : (signal < 0 ? "SELL" : "NONE")); }
@@ -210,12 +218,27 @@ CTickEngine::CTickEngine(const string symbol)
    m_barEntries        = 0;
    m_lastEntryTime     = 0;
    m_hE20M5            = INVALID_HANDLE;
+   m_hE50M5            = INVALID_HANDLE;
    m_hE20M15           = INVALID_HANDLE;
+   m_hBandsM5          = INVALID_HANDLE;
+   m_hRsiM5            = INVALID_HANDLE;
    m_m5SlopePts        = 0.0;
    m_m15SlopePts       = 0.0;
+   m_m5GapPts          = 0.0;
    m_m5Hi3             = 0.0;
    m_m5Lo3             = 0.0;
-   m_lastWaveBar       = 0;
+   m_bbUp              = 0.0;
+   m_bbLo              = 0.0;
+   m_rsiM5             = 50.0;
+   m_m15Hi12           = 0.0;
+   m_m15Lo12           = 0.0;
+   m_curM15Hi          = 0.0;
+   m_curM15Lo          = 0.0;
+   m_curM15Bar         = 0;
+   m_lastS1            = 0;
+   m_lastS2            = 0;
+   m_lastS3            = 0;
+   m_lastStrat         = 0;
    m_macroFast         = 0.0;
    m_macroSlow         = 0.0;
    m_macroOpen         = 0.0;
@@ -278,6 +301,16 @@ bool CTickEngine::Update()
    m_loM1 = iLow(m_symbol, PERIOD_M1, 0);
    m_hiM5 = iHigh(m_symbol, PERIOD_M5, 0);
    m_loM5 = iLow(m_symbol, PERIOD_M5, 0);
+
+   datetime bar15 = iTime(m_symbol, PERIOD_M15, 0);
+   if(bar15 != m_curM15Bar)
+   {
+      m_curM15Bar = bar15;
+      m_curM15Hi  = q.bid;
+      m_curM15Lo  = q.bid;
+   }
+   if(q.bid > m_curM15Hi) m_curM15Hi = q.bid;
+   if(q.bid < m_curM15Lo) m_curM15Lo = q.bid;
 
    if(m_macroStampMs == 0 || q.time_msc - m_macroStampMs >= 200)
    {
@@ -351,6 +384,32 @@ bool CTickEngine::RefreshMacro()
       m_m5Lo3 = MathMin(r5[0].low,  MathMin(r5[1].low,  r5[2].low));
    }
 
+   double e50[4];
+   if(m_hE50M5 != INVALID_HANDLE && CopyBuffer(m_hE50M5, 0, 0, 4, e50) >= 4 &&
+      CopyBuffer(m_hE20M5, 0, 0, 4, em) >= 4)
+      m_m5GapPts = (em[0] - e50[0]) / m_point;
+
+   double bb[];
+   if(m_hBandsM5 != INVALID_HANDLE && CopyBuffer(m_hBandsM5, 1, 0, 1, bb) == 1)
+      m_bbUp = bb[0];
+   if(m_hBandsM5 != INVALID_HANDLE && CopyBuffer(m_hBandsM5, 2, 0, 1, bb) == 1)
+      m_bbLo = bb[0];
+   double rs[];
+   if(m_hRsiM5 != INVALID_HANDLE && CopyBuffer(m_hRsiM5, 0, 0, 1, rs) == 1)
+      m_rsiM5 = rs[0];
+
+   MqlRates r15[];
+   if(CopyRates(m_symbol, PERIOD_M15, 1, 12, r15) == 12)
+   {
+      m_m15Hi12 = r15[0].high;
+      m_m15Lo12 = r15[0].low;
+      for(int i = 1; i < 12; i++)
+      {
+         if(r15[i].high > m_m15Hi12) m_m15Hi12 = r15[i].high;
+         if(r15[i].low  < m_m15Lo12) m_m15Lo12 = r15[i].low;
+      }
+   }
+
    m_macroReady = (m_macroFast > 0.0 && m_macroSlow > 0.0);
    return m_macroReady;
 }
@@ -365,30 +424,78 @@ bool CTickEngine::MacroTrendOk(const int dir)
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: medium wave engine.                                     |
-//| Mined rule: between 20:00 and 23:59, fade a stretched M15 EMA20   |
-//| slope. Rising slope (>= +106 pts over 3 M15 bars) sells the        |
-//| exhaustion, falling slope buys it. One base entry per M5 bar; the  |
-//| pyramiding block multiplies a working wave into several trades.    |
+//| Engine A: EMA stretch fade (strategy 1, OOS PF 2.30).             |
+//| Fades an over-extended EMA20 slope or M5 EMA20/50 gap.            |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
-   MqlDateTime dt;
-   TimeToStruct(TimeCurrent(), dt);
-   if(dt.hour < 20) return 0;
    if(m_m5Hi3 <= 0.0 || m_m5Lo3 <= 0.0) return 0;
 
-   datetime barM5 = iTime(m_symbol, PERIOD_M5, 0);
-   if(barM5 == 0 || barM5 == m_lastWaveBar) return 0;
+   datetime now = TimeCurrent();
+   if(m_lastS1 > 0 && now - m_lastS1 < 180) return 0;
 
-   if(m_m15SlopePts >= 106.0)
+   bool hotShort = (m_m15SlopePts >= 100.0) || (m_m5SlopePts >= 54.0) || (m_m5GapPts >= 285.0);
+   bool hotLong  = (m_m15SlopePts <= -100.0) || (m_m5SlopePts <= -54.0) || (m_m5GapPts <= -285.0);
+
+   int sig = 0;
+   if(hotShort && !hotLong) sig = -1;
+   else if(hotLong && !hotShort) sig = 1;
+   if(sig == 0) return 0;
+
+   m_lastS1    = now;
+   m_lastStrat = 1;
+   return sig;
+}
+
+//+------------------------------------------------------------------+
+//| Engine S2: M5 Bollinger + RSI extreme sweep with tick reversal.    |
+//+------------------------------------------------------------------+
+int CTickEngine::EngineS2()
+{
+   if(m_bbUp <= 0.0 || m_bbLo <= 0.0) return 0;
+
+   datetime now = TimeCurrent();
+   if(m_lastS2 > 0 && now - m_lastS2 < 180) return 0;
+
+   double bid = m_buf[At(0)].bid;
+   double ask = m_buf[At(0)].ask;
+   double prevBid = m_buf[At(1)].bid;
+
+   if(bid > m_bbUp && m_rsiM5 >= 78.0 && bid < prevBid)
    {
-      m_lastWaveBar = barM5;
+      m_lastS2 = now; m_lastStrat = 2;
       return -1;
    }
-   if(m_m15SlopePts <= -106.0)
+   if(ask < m_bbLo && m_rsiM5 <= 22.0 && bid > prevBid)
    {
-      m_lastWaveBar = barM5;
+      m_lastS2 = now; m_lastStrat = 2;
+      return 1;
+   }
+   return 0;
+}
+
+//+------------------------------------------------------------------+
+//| Engine S3: M15 liquidity sweep and rejection.                      |
+//| A sweep 30 pts beyond the 12 bar extreme that comes back inside     |
+//| the range within the same M15 bar is faded.                        |
+//+------------------------------------------------------------------+
+int CTickEngine::EngineS3()
+{
+   if(m_m15Hi12 <= 0.0 || m_m15Lo12 <= 0.0 || m_curM15Bar == 0) return 0;
+
+   datetime now = TimeCurrent();
+   if(m_lastS3 > 0 && now - m_lastS3 < 180) return 0;
+
+   double bid = m_buf[At(0)].bid;
+
+   if(m_curM15Hi >= m_m15Hi12 + 30.0 * m_point && bid < m_m15Hi12)
+   {
+      m_lastS3 = now; m_lastStrat = 3;
+      return -1;
+   }
+   if(m_curM15Lo <= m_m15Lo12 - 30.0 * m_point && bid > m_m15Lo12)
+   {
+      m_lastS3 = now; m_lastStrat = 3;
       return 1;
    }
    return 0;
@@ -507,7 +614,9 @@ int CTickEngine::GetTradeSignal()
    long nowMs = m_buf[At(0)].time_msc;
    if(m_lastSignalMs > 0 && (nowMs - m_lastSignalMs) < (long)m_cooldownMs) return 0;
 
-   int sig = EngineA();      // trend aligned pullback is the only entry model
+   int sig = EngineA();
+   if(sig == 0) sig = EngineS2();
+   if(sig == 0) sig = EngineS3();
 
    if(sig != 0)
    {

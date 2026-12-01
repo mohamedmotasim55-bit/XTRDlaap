@@ -1,0 +1,255 @@
+name: task18-run10
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_date:
+        required: false
+        default: "2026.11.02"
+      to_date:
+        required: false
+        default: "2026.11.06"
+
+env:
+  INSTALLER_URL: https://download.mql5.com/cdn/web/just.global.markets/mt5/justmarkets5setup.exe
+  MT5_DIR: C:\mt5
+  PROJECT_DIR: C:\mt5\MQL5\Experts\Gold_HFT_500
+  TEST_SYMBOL: XAUUSD.m
+
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore MT5 installation cache
+        id: mt5cache
+        uses: actions/cache@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Install JustMarkets MT5 (silent)
+        if: steps.mt5cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'justmarkets5setup.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer -UseBasicParsing
+          Start-Process -FilePath $installer -ArgumentList '/auto' -Wait
+          $found = @()
+          foreach ($root in @('C:\Program Files', 'C:\Program Files (x86)', $env:LOCALAPPDATA)) {
+            if (Test-Path $root) {
+              $found += Get-ChildItem -Path $root -Filter 'terminal64.exe' -Recurse -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path (Join-Path $_.DirectoryName 'metaeditor64.exe') }
+            }
+          }
+          if ($found.Count -eq 0) { Write-Error 'terminal64.exe not found'; exit 1 }
+          New-Item -ItemType Directory -Force -Path $env:MT5_DIR | Out-Null
+          Copy-Item -Path (Join-Path $found[0].DirectoryName '*') -Destination $env:MT5_DIR -Recurse -Force
+
+      - name: Save MT5 installation cache
+        if: always() && steps.mt5cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\mt5
+          key: mt5-justmarkets-v2
+
+      - name: Restore downloaded data cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\mt5\bases
+            C:\mt5\Tester
+          key: mt5data-XAUUSD.m-365-v2
+          restore-keys: |
+            mt5data-XAUUSD.m-
+            mt5data-
+
+      - name: Provision MQL5 standard library
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:MT5_DIR 'MQL5\Include\Trade\Trade.mqh'
+          if (Test-Path $probe) { Write-Host 'standard library present'; exit 0 }
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'terminal64.exe') -ArgumentList '/portable' | Out-Null
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $probe); $i++) { Start-Sleep -Seconds 1 }
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Warm and verify XAUUSD.m history
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $ini = @(
+            '[Common]',
+            "Login=$env:MT5_LOGIN",
+            "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER",
+            'KeepPrivate=0',
+            '[StartUp]',
+            'Symbol=XAUUSD.m',
+            'Period=M1',
+            'MaxBars=1000000',
+            '[Charts]',
+            'MaxBars=1000000'
+          )
+          $ini | Set-Content -Path 'C:\mt5\warm.ini' -Encoding ASCII
+          Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\warm.ini' | Out-Null
+          Start-Sleep -Seconds 420
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+
+          Write-Host '--- terminal log (login / connection) ---'
+          Get-ChildItem 'C:\mt5\logs' -Filter '*.log' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object {
+              Get-Content $_.FullName | Select-String -Pattern 'authorized|login|connected|error|denied|invalid' |
+                Select-Object -Last 15 | ForEach-Object { Write-Host $_.Line }
+            }
+
+          Write-Host '--- XAUUSD.m history files ---'
+          $files = Get-ChildItem 'C:\mt5\bases' -Recurse -ErrorAction SilentlyContinue |
+                   Where-Object { $_.Name -like 'XAUUSD.m*' }
+          $files | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+          $m1 = $files | Where-Object { $_.Name -like '*XAUUSD.m.hcc' -or $_.Name -like '*XAUUSD.m*.hcc' }
+          $ticks = $files | Where-Object { $_.Extension -eq '.tkc' }
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          Write-Host "history files: $($files.Count)  total bytes: $total  m1 files: $($m1.Count)  tick files: $($ticks.Count)"
+          if (-not $files -or $total -lt 1000000) {
+            Write-Host '::warning::no usable XAUUSD.m history on this runner'
+          }
+
+      - name: Deploy and compile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROJECT_DIR | Out-Null
+          Copy-Item -Path 'MQL5/Experts/Gold_HFT_500/*' -Destination $env:PROJECT_DIR -Recurse -Force
+          $src = Join-Path $env:PROJECT_DIR 'Gold_HFT_500.mq5'
+          $log = Join-Path $env:RUNNER_TEMP 'compile.log'
+          Start-Process -FilePath (Join-Path $env:MT5_DIR 'metaeditor64.exe') `
+            -ArgumentList "/portable","/compile:$src","/log:$log" -Wait | Out-Null
+          $text = Get-Content $log -Raw
+          Write-Host $text
+          if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error 'compile errors'; exit 1 }
+
+      - name: Run tester 100 USD
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $tag = '10_100usd'
+          $ini = @(
+            '[Common]', "Login=$env:MT5_LOGIN", "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER", 'KeepPrivate=0',
+            '[Tester]', 'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
+            "Symbol=$env:TEST_SYMBOL", 'Period=M1', 'Model=4', 'ExecutionMode=15',
+            'Optimization=0', 'ForwardMode=0',
+            'FromDate=${{ github.event.inputs.from_date }}',
+            'ToDate=${{ github.event.inputs.to_date }}',
+            'Deposit=100', 'Currency=USD', 'Leverage=1:3000',
+            'Report=Gold_HFT_Report10_100usd', 'ReplaceReport=1', 'Visual=0',
+            'ShutdownTerminal=1',
+            '[TesterInputs]',
+            'InpTakeProfitPoints=320', 'InpStopLossPoints=160',
+            'InpTrailingStartPoints=130', 'InpTrailingDistancePoints=50',
+            'InpUseFixedLot=true', 'InpBaseLot=0.01',
+            'InpMaxConcurrentTrades=6', 'InpMaxSpreadPoints=28',
+            'InpMaxHoldSeconds=3600', 'InpBreakevenTriggerPts=60',
+            'InpBreakevenPlusPts=15', 'InpMaxPyramidLayers=5',
+            'InpPyramidStartPts=60', 'InpPyramidStepPts=30',
+            'InpDailyProfitTarget=100000', 'InpMaxDrawdownPct=95'
+          )
+          $ini | Set-Content -Path "C:\mt5\tester_run$tag.ini" -Encoding ASCII
+          $rep = "C:\mt5\Gold_HFT_Report10_100usd.htm"
+          Remove-Item $rep -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable',"/config:C:\mt5\tester_run$tag.ini" -PassThru
+          $deadline = (Get-Date).AddMinutes(100)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 15
+            if (Test-Path $rep) { break }
+          }
+          if (-not $p.HasExited) {
+            try { $p.CloseMainWindow() | Out-Null } catch { }
+            for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Seconds 2; if ($p.HasExited) { break } }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "report present: $(Test-Path $rep)"
+          Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            Select-String -Path $_.FullName -Pattern 'STRAT_STATS|stops level|final balance|automatic testing' |
+              Select-Object -Last 10 | ForEach-Object { Write-Host $_.Line }
+          }
+          if (Test-Path $rep) {
+            Copy-Item $rep (Join-Path $env:GITHUB_WORKSPACE 'Gold_HFT_Report10_100usd.htm') -Force
+            python tools/analyze_report.py 'Gold_HFT_Report10_100usd.htm' --json 'analysis10_100usd.json'
+          }
+          Copy-Item "C:\mt5\tester_run$tag.ini" (Join-Path $env:GITHUB_WORKSPACE "tester_run$tag.ini") -Force
+
+      - name: Run tester 10 USD
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $tag = '10_10usd'
+          $ini = @(
+            '[Common]', "Login=$env:MT5_LOGIN", "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER", 'KeepPrivate=0',
+            '[Tester]', 'Expert=Gold_HFT_500\Gold_HFT_500.ex5',
+            "Symbol=$env:TEST_SYMBOL", 'Period=M1', 'Model=4', 'ExecutionMode=15',
+            'Optimization=0', 'ForwardMode=0',
+            'FromDate=${{ github.event.inputs.from_date }}',
+            'ToDate=${{ github.event.inputs.to_date }}',
+            'Deposit=10', 'Currency=USD', 'Leverage=1:3000',
+            'Report=Gold_HFT_Report10_10usd', 'ReplaceReport=1', 'Visual=0',
+            'ShutdownTerminal=1',
+            '[TesterInputs]',
+            'InpTakeProfitPoints=320', 'InpStopLossPoints=160',
+            'InpTrailingStartPoints=130', 'InpTrailingDistancePoints=50',
+            'InpUseFixedLot=true', 'InpBaseLot=0.01',
+            'InpMaxConcurrentTrades=6', 'InpMaxSpreadPoints=28',
+            'InpMaxHoldSeconds=3600', 'InpBreakevenTriggerPts=60',
+            'InpBreakevenPlusPts=15', 'InpMaxPyramidLayers=5',
+            'InpPyramidStartPts=60', 'InpPyramidStepPts=30',
+            'InpDailyProfitTarget=100000', 'InpMaxDrawdownPct=95'
+          )
+          $ini | Set-Content -Path "C:\mt5\tester_run$tag.ini" -Encoding ASCII
+          $rep = "C:\mt5\Gold_HFT_Report10_10usd.htm"
+          Remove-Item $rep -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable',"/config:C:\mt5\tester_run$tag.ini" -PassThru
+          $deadline = (Get-Date).AddMinutes(100)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 15
+            if (Test-Path $rep) { break }
+          }
+          if (-not $p.HasExited) {
+            try { $p.CloseMainWindow() | Out-Null } catch { }
+            for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Seconds 2; if ($p.HasExited) { break } }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host "report present: $(Test-Path $rep)"
+          Get-ChildItem 'C:\mt5\Tester\logs' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            Select-String -Path $_.FullName -Pattern 'STRAT_STATS|stops level|final balance|automatic testing' |
+              Select-Object -Last 10 | ForEach-Object { Write-Host $_.Line }
+          }
+          if (Test-Path $rep) {
+            Copy-Item $rep (Join-Path $env:GITHUB_WORKSPACE 'Gold_HFT_Report10_10usd.htm') -Force
+            python tools/analyze_report.py 'Gold_HFT_Report10_10usd.htm' --json 'analysis10_10usd.json'
+          }
+          Copy-Item "C:\mt5\tester_run$tag.ini" (Join-Path $env:GITHUB_WORKSPACE "tester_run$tag.ini") -Force
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task18-run10
+          path: |
+            Gold_HFT_Report10_100usd.htm
+            Gold_HFT_Report10_10usd.htm
+            analysis10_100usd.json
+            analysis10_10usd.json
+            tester_run10_100usd.ini
+            tester_run10_10usd.ini
+          if-no-files-found: warn
