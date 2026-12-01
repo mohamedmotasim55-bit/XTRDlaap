@@ -373,8 +373,9 @@ bool CTickEngine::MacroTrendOk(const int dir)
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
-   int hour = TimeHour(TimeCurrent());
-   if(hour < 20) return 0;
+   MqlDateTime dt;
+   TimeToStruct(TimeCurrent(), dt);
+   if(dt.hour < 20) return 0;
    if(m_m5Hi3 <= 0.0 || m_m5Lo3 <= 0.0) return 0;
 
    datetime barM5 = iTime(m_symbol, PERIOD_M5, 0);
