@@ -67,9 +67,10 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-XAUUSD.m-365-v3
+          key: mt5data-XAUUSD.m-365-v2
           restore-keys: |
-            mt5data-XAUUSD.m-365-v3
+            mt5data-XAUUSD.m-
+            mt5data-
 
       - name: Provision MQL5 standard library
         shell: pwsh
@@ -113,7 +114,7 @@ jobs:
           )
           $ini | Set-Content -Path 'C:\mt5\warm.ini' -Encoding ASCII
           Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\warm.ini' | Out-Null
-          Start-Sleep -Seconds 240
+          Start-Sleep -Seconds 420
           Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host 'history warm-up finished'
 
