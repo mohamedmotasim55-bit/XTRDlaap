@@ -25,7 +25,7 @@
 //--- trading day boundary
 #define RG_DAY_START_MIN    30
 //--- hourly pacing: at most this many entries per server hour
-#define RG_MAX_TRADES_PER_HOUR 60
+#define RG_MAX_TRADES_PER_HOUR 200
 //--- first minutes of every hour are the hour-boundary chop cluster
 #define RG_HOUR_EDGE_MINUTES 3
 

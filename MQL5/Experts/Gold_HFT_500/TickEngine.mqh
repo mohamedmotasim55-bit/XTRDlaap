@@ -37,11 +37,16 @@ protected:
    long     m_lastSignalMs;
    int      m_cooldownMs;
 
-   //--- engine A: trend aligned pullback
+   //--- engine A: live forming-bar formulas
    int      m_pullbackTicks;
    double   m_pullbackPoints;
    int      m_maxImpulseMs;
    double   m_dirRatio;
+
+   double   m_hiM1,  m_loM1,  m_hiM5,  m_loM5;
+   double   m_prevHiM1, m_prevLoM1, m_prevHiM5, m_prevLoM5;
+   double   m_rangePrevM1;
+   datetime m_lastBarA, m_lastBarB, m_lastBarC;
 
    //--- engine B
    int      m_exhRunTicks;
@@ -159,6 +164,12 @@ CTickEngine::CTickEngine(const string symbol)
    m_hMaSlow           = INVALID_HANDLE;
    m_hRsi              = INVALID_HANDLE;
    m_macroRsi          = 50.0;
+   m_hiM1 = m_loM1 = m_hiM5 = m_loM5 = 0.0;
+   m_prevHiM1 = m_prevLoM1 = m_prevHiM5 = m_prevLoM5 = 0.0;
+   m_rangePrevM1       = 0.0;
+   m_lastBarA          = 0;
+   m_lastBarB          = 0;
+   m_lastBarC          = 0;
    m_macroFast         = 0.0;
    m_macroSlow         = 0.0;
    m_macroOpen         = 0.0;
@@ -210,6 +221,17 @@ bool CTickEngine::Update()
 
    m_head = (m_head + 1) % TE_CAPACITY;
    if(m_count < TE_CAPACITY) m_count++;
+
+   //--- the extremes of the tick before this one: a breakout is then a
+   //--- genuinely causal comparison instead of a self reference
+   m_prevHiM1 = m_hiM1;
+   m_prevLoM1 = m_loM1;
+   m_prevHiM5 = m_hiM5;
+   m_prevLoM5 = m_loM5;
+   m_hiM1 = iHigh(m_symbol, PERIOD_M1, 0);
+   m_loM1 = iLow(m_symbol, PERIOD_M1, 0);
+   m_hiM5 = iHigh(m_symbol, PERIOD_M5, 0);
+   m_loM5 = iLow(m_symbol, PERIOD_M5, 0);
 
    if(m_macroStampMs == 0 || q.time_msc - m_macroStampMs >= 200)
    {
@@ -267,8 +289,8 @@ bool CTickEngine::RefreshMacro()
    m_macroRsi = b[0];
 
    MqlRates r[];
-   if(CopyRates(m_symbol, PERIOD_M1, 0, 1, r) != 1) return false;
-   m_macroOpen = r[0].open;
+   if(CopyRates(m_symbol, PERIOD_M1, 1, 1, r) != 1) return false;
+   m_rangePrevM1 = (r[0].high - r[0].low) / m_point;
 
    m_macroReady = (m_macroFast > 0.0 && m_macroSlow > 0.0);
    return m_macroReady;
@@ -284,53 +306,51 @@ bool CTickEngine::MacroTrendOk(const int dir)
 }
 
 //+------------------------------------------------------------------+
-//| Engine A: trend aligned pullback sniping.                          |
-//| Buy a micro dip inside an M1 uptrend, sell a micro spike inside a  |
-//| downtrend, so the entry sits on the cheap side of the spread.      |
+//| Engine A: the three formulas mined from the tick tape.             |
+//| Every input is live and causal: forming-bar extremes as of the      |
+//| previous tick, the completed previous M1 range, EMA14/50 and RSI7.  |
+//| One entry per M1 bar per formula.                                   |
 //+------------------------------------------------------------------+
 int CTickEngine::EngineA()
 {
-   int n = m_pullbackTicks;
-   if(m_count < n + 1) return 0;
    if(!m_macroReady) return 0;
+   if(m_hiM1 <= 0.0 || m_loM1 <= 0.0 || m_prevHiM1 <= 0.0) return 0;
 
-   long elapsed = m_buf[At(0)].time_msc - m_buf[At(n)].time_msc;
-   if(elapsed <= 0 || elapsed > (long)m_maxImpulseMs) return 0;
+   double   ask    = m_buf[At(0)].ask;
+   double   bid    = m_buf[At(0)].bid;
+   double   rangeM1 = m_hiM1 - m_loM1;
+   double   gapPts  = (m_macroFast - m_macroSlow) / m_point;
+   datetime barT    = (datetime)(m_buf[At(0)].time_msc / 1000);
+   barT -= (barT % 60);
 
-   double bid0 = m_buf[At(0)].bid;
-   double hi = -1e18, lo = 1e18;
-   for(int k = 0; k <= n; k++)
+   //--- A: 10 point break of the live M1 extreme inside a wide bar
+   if(barT != m_lastBarA && rangeM1 >= 595.0 * m_point)
    {
-      double b = m_buf[At(k)].bid;
-      if(b > hi) hi = b;
-      if(b < lo) lo = b;
+      if((ask - m_prevHiM1) / m_point >= 10.0 && gapPts <= -37.6)
+      { m_lastBarA = barT; return 1; }
+      if((m_prevLoM1 - bid) / m_point >= 10.0 && gapPts >= 37.6)
+      { m_lastBarA = barT; return -1; }
    }
-   double dipPts   = (hi - bid0) / m_point;    // distance below the recent high
-   double spikePts = (bid0 - lo) / m_point;    // distance above the recent low
 
-   bool upTrend   = (m_macroFast > m_macroSlow);
-   bool downTrend = (m_macroFast < m_macroSlow);
-
-   //--- bounce confirmation: the newest ticks turn back up
-   bool bounceUp   = (m_buf[At(0)].bid > m_buf[At(1)].bid);
-   bool bounceDown = (m_buf[At(0)].bid < m_buf[At(1)].bid);
-
-   //--- spread must stay stable while the pullback is forming
-   double sum = 0.0, worst = 0.0;
-   for(int k = 0; k <= n; k++)
+   //--- B: price stretched past the bar range in a strong EMA trend
+   if(barT != m_lastBarB && rangeM1 > 0.0)
    {
-      sum += m_buf[At(k)].spread;
-      if(m_buf[At(k)].spread > worst) worst = m_buf[At(k)].spread;
+      if((ask - m_loM1) / rangeM1 >= 1.244 && gapPts >= 872.0 && m_macroRsi <= 59.0)
+      { m_lastBarB = barT; return 1; }
+      if((m_hiM1 - bid) / rangeM1 >= 1.244 && gapPts <= -872.0 && m_macroRsi >= 41.0)
+      { m_lastBarB = barT; return -1; }
    }
-   double avg = sum / (double)(n + 1);
-   double cur = m_buf[At(0)].spread;
-   if(cur > MathMax(avg, worst) * 1.15 + 1.0) return 0;
 
-   if(upTrend && m_macroRsi < 45.0 && dipPts >= m_pullbackPoints && bounceUp)
-      return 1;
-
-   if(downTrend && m_macroRsi > 55.0 && spikePts >= m_pullbackPoints && bounceDown)
-      return -1;
+   //--- C: stretched bar breaking the live M5 extreme after a quiet bar
+   if(barT != m_lastBarC && rangeM1 > 0.0)
+   {
+      if((ask - m_loM1) / rangeM1 >= 1.244 && (ask - m_prevHiM5) / m_point >= 599.0
+         && m_rangePrevM1 <= 307.0)
+      { m_lastBarC = barT; return 1; }
+      if((m_hiM1 - bid) / rangeM1 >= 1.244 && (m_prevLoM5 - bid) / m_point >= 599.0
+         && m_rangePrevM1 <= 307.0)
+      { m_lastBarC = barT; return -1; }
+   }
 
    return 0;
 }

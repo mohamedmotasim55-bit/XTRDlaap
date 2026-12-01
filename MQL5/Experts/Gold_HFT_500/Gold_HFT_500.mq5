@@ -18,16 +18,17 @@
 input int    InpMaxSpreadPoints     = 28;      // Max allowed spread, points
 input double InpBaseLot             = 0.01;    // Base lot (fixed when InpUseFixedLot)
 input bool   InpUseFixedLot         = true;    // Use InpBaseLot instead of equity scaling
-input double InpTakeProfitPoints    = 150.0;    // Take profit, points
-input double InpStopLossPoints      = 45.0;    // Initial stop loss, points
-input double InpTrailingStartPoints = 36.0;    // Trailing starts, points
+input double InpTakeProfitPoints    = 70.0;     // Take profit, points
+input double InpStopLossPoints      = 35.0;    // Initial stop loss, points
+input double InpTrailingStartPoints = 0.0;     // Trailing starts, points (0 = off)
 input double InpTrailingDistancePoints = 15.0;  // Trailing stop distance behind price, points
 input double InpTrailingStepPoints  = 3.0;     // Minimum trailing move, points
-input int    InpMaxConcurrentTrades = 1;       // Open positions cap
-input int    InpCooldownMs          = 1000;    // Milliseconds between entries
-input int    InpLossCooldownMs      = 10000;   // Milliseconds after a losing trade
+input int    InpMaxConcurrentTrades = 3;       // Open positions cap
+input int    InpCooldownMs          = 200;     // Milliseconds between entries
+input int    InpLossCooldownMs      = 1000;    // Milliseconds after a losing trade
 input int    InpLossClusterPauseSec = 30;      // Pause after two consecutive losses, seconds
 input bool   InpBuyOnly             = false;   // Long side only
+input int    InpMaxHoldSeconds      = 30;      // Time stop, seconds (0 = off)
 
 //--- 02 daily goals
 input int    InpTargetDailyWins     = 600;     // Daily winning trades target
@@ -165,6 +166,8 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void ManageTrailing()
 {
+   if(InpTrailingStartPoints <= 0.0) return;
+
    MqlTick q;
    if(!SymbolInfoTick(_Symbol, q)) return;
 
@@ -203,6 +206,30 @@ void ManageTrailing()
       }
 
       g_trade.PositionModify(ticket, target, tp);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Replicates the 30 s timeout of the tick miner: any position that   |
+//| has been open for InpMaxHoldSeconds is closed at market.           |
+//+------------------------------------------------------------------+
+void CloseStalePositions()
+{
+   if(InpMaxHoldSeconds <= 0) return;
+   datetime now = TimeCurrent();
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+
+      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
+      if(now - opened < (long)InpMaxHoldSeconds) continue;
+
+      if(!g_trade.PositionClose(ticket))
+         PrintFormat("TIMESTOP close failed ticket=%I64u retcode=%d", ticket, g_trade.ResultRetcode());
    }
 }
 
@@ -268,6 +295,9 @@ void OnTick()
    if(now <= 0) now = TimeCurrent();
    if(g_firstTick == 0) g_firstTick = now;
    g_lastTick = now;
+
+   //--- 0. 30 second time stop, before anything can block the loop
+   CloseStalePositions();
 
    //--- 1. flat before an unsafe window, always
    CloseAllPositionsIfUnsafe();
