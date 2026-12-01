@@ -358,6 +358,15 @@ bool CTickEngine::RefreshMacro()
          return false;
    }
 
+   if(m_hE20M5 == INVALID_HANDLE)
+   {
+      m_hE20M5   = iMA(m_symbol, PERIOD_M5, 20, 0, MODE_EMA, PRICE_CLOSE);
+      m_hE50M5   = iMA(m_symbol, PERIOD_M5, 50, 0, MODE_EMA, PRICE_CLOSE);
+      m_hE20M15  = iMA(m_symbol, PERIOD_M15, 20, 0, MODE_EMA, PRICE_CLOSE);
+      m_hBandsM5 = iBands(m_symbol, PERIOD_M5, 20, 0, 2.3, PRICE_CLOSE);
+      m_hRsiM5   = iRSI(m_symbol, PERIOD_M5, 7, PRICE_CLOSE);
+   }
+
    double b[];
    if(CopyBuffer(m_hMaFast, 0, 0, 1, b) != 1) return false;
    m_macroFast = b[0];
