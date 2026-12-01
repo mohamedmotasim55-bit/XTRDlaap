@@ -67,10 +67,9 @@ jobs:
           path: |
             C:\mt5\bases
             C:\mt5\Tester
-          key: mt5data-XAUUSD.m-365-v2
+          key: mt5data-XAUUSD.m-365-v3
           restore-keys: |
-            mt5data-XAUUSD.m-
-            mt5data-
+            mt5data-XAUUSD.m-365-v3
 
       - name: Provision MQL5 standard library
         shell: pwsh
@@ -93,6 +92,30 @@ jobs:
           $text = Get-Content $log -Raw
           Write-Host $text
           if ($text -match '(\d+)\s+errors?' -and [int]$Matches[1] -gt 0) { Write-Error 'compile errors'; exit 1 }
+
+      - name: Warm symbol history
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+        run: |
+          $ini = @(
+            '[Common]',
+            "Login=$env:MT5_LOGIN",
+            "Password=$env:MT5_PASSWORD",
+            "Server=$env:MT5_SERVER",
+            'KeepPrivate=0',
+            '[StartUp]',
+            'Symbol=XAUUSD.m',
+            'Period=M1',
+            'MaxBars=200000'
+          )
+          $ini | Set-Content -Path 'C:\mt5\warm.ini' -Encoding ASCII
+          Start-Process -FilePath 'C:\mt5\terminal64.exe' -ArgumentList '/portable','/config:C:\mt5\warm.ini' | Out-Null
+          Start-Sleep -Seconds 240
+          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'history warm-up finished'
 
       - name: Write tester ini
         shell: pwsh
